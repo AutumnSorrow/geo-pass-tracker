@@ -1,20 +1,22 @@
 ﻿param(
-    [string]$Mode = "Daemon", # Daemon | LaunchNow | CheckOnce | Install | Uninstall
+    [string]$Mode = "Daemon", # Daemon | LaunchNow | CheckOnce | Install | Uninstall | RegisterTask
     [switch]$HotReload,
     [switch]$NoCloud,
     [string]$PresetSecret = "",
-    [switch]$CliMode
+    [switch]$CliMode,
+    [switch]$SkipElevate
 )
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Net.Http
 
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$HtmlPath  = Join-Path $ScriptDir "地理课前通关大屏.html"
-$CfgPath   = Join-Path $ScriptDir "schedule_config.json"
-$StatePath = Join-Path $ScriptDir "runtime_state.json"
-$SyncPath  = Join-Path $ScriptDir "sync_updater.ps1"
-$VbsPath   = Join-Path $ScriptDir "guard_launcher.vbs"
+$ScriptDir     = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$HtmlPath      = Join-Path $ScriptDir "地理课前通关大屏.html"
+$CfgPath       = Join-Path $ScriptDir "schedule_config.json"
+$StatePath     = Join-Path $ScriptDir "runtime_state.json"
+$SyncPath      = Join-Path $ScriptDir "sync_updater.ps1"
+$VbsPath       = Join-Path $ScriptDir "guard_launcher.vbs"
+$GuardTaskName = "GeoPreClassGuard"
 
 $HbTopic      = "qy_geo_hb_9f4a2c8e71b6d305"
 $CtlTopic     = "qy_geo_ctl_7d3e91a5c84b20f6"
@@ -28,6 +30,8 @@ if (Test-Path $SyncPath) {
 Add-Type @"
 using System;
 using System.Text;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 public static class IdleWin32 {
     [StructLayout(LayoutKind.Sequential)]
@@ -35,14 +39,51 @@ public static class IdleWin32 {
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    static readonly IntPtr HWND_TOPMOST   = new IntPtr(-1);
+    static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+    const uint GW_HWNDPREV  = 3;
+    const uint GW_OWNER     = 4;
+    const uint GA_ROOTOWNER = 3;
+    const int  GWL_EXSTYLE  = -20;
+    const int  WS_EX_TOPMOST = 0x00000008;
+    const int  SW_SHOW      = 5;
+    const int  SW_MINIMIZE  = 6;
+    const int  SW_RESTORE   = 9;
+    const uint SWP_NOSIZE         = 0x0001;
+    const uint SWP_NOMOVE         = 0x0002;
+    const uint SWP_NOACTIVATE     = 0x0010;
+    const uint SWP_SHOWWINDOW     = 0x0040;
+    const uint SWP_NOSENDCHANGING = 0x0400;
+    const int  DWMWA_CLOAKED      = 14;
+
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int nIndex);
     [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint esFlags);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern IntPtr PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll", SetLastError = true)] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int dwProcessId);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     public static double GetIdleSeconds() {
         LASTINPUTINFO lii = new LASTINPUTINFO();
@@ -51,19 +92,31 @@ public static class IdleWin32 {
         uint diff = unchecked((uint)Environment.TickCount - lii.dwTime);
         return diff / 1000.0;
     }
-    public static string GetForegroundClassName() {
-        IntPtr hwnd = GetForegroundWindow();
+    public static string GetWindowClassName(IntPtr hwnd) {
         if (hwnd == IntPtr.Zero) return "";
         StringBuilder sb = new StringBuilder(128);
         GetClassName(hwnd, sb, sb.Capacity);
         return sb.ToString();
     }
+    public static string GetWindowTitle(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return "";
+        StringBuilder sb = new StringBuilder(256);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+    public static uint GetWindowPid(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return 0;
+        uint pid = 0;
+        GetWindowThreadProcessId(hwnd, out pid);
+        return pid;
+    }
+    public static string GetForegroundClassName() {
+        return GetWindowClassName(GetForegroundWindow());
+    }
     public static bool IsForegroundFullscreen() {
         IntPtr hwnd = GetForegroundWindow();
         if (hwnd == IntPtr.Zero) return false;
-        StringBuilder sb = new StringBuilder(128);
-        GetClassName(hwnd, sb, sb.Capacity);
-        string cls = sb.ToString();
+        string cls = GetWindowClassName(hwnd);
         if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
         RECT r;
         if (!GetWindowRect(hwnd, out r)) return false;
@@ -76,6 +129,197 @@ public static class IdleWin32 {
     public static void WakeDisplayNow() {
         SetThreadExecutionState(0x80000003);
         PostMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)(-1));
+    }
+    public static bool IsWindowValid(IntPtr hWnd) {
+        return (hWnd != IntPtr.Zero && IsWindow(hWnd));
+    }
+    public static bool IsWindowMinimized(IntPtr hWnd) {
+        return (hWnd != IntPtr.Zero && IsWindow(hWnd) && IsIconic(hWnd));
+    }
+    public static bool IsTopMost(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+        return (GetWindowLong(hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    }
+    public static bool IsWindowCloaked(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return false;
+        try {
+            int cloaked = 0;
+            int hr = DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, 4);
+            return (hr == 0 && cloaked != 0);
+        } catch { return false; }
+    }
+    public static IntPtr FindBrowserWindow(int[] pids) {
+        if (pids == null || pids.Length == 0) return IntPtr.Zero;
+        HashSet<int> pidSet = new HashSet<int>(pids);
+        IntPtr best = IntPtr.Zero;
+        long bestArea = -1;
+        EnumWindows(delegate(IntPtr h, IntPtr lp) {
+            if (!IsWindowVisible(h)) return true;
+            if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return true;
+            uint pid = 0;
+            GetWindowThreadProcessId(h, out pid);
+            if (!pidSet.Contains((int)pid)) return true;
+            string cls = GetWindowClassName(h);
+            if (cls != "Chrome_WidgetWin_1") return true;
+            if (IsIconic(h)) {
+                if (best == IntPtr.Zero) best = h;
+                return true;
+            }
+            RECT r;
+            if (!GetWindowRect(h, out r)) return true;
+            long w = (long)r.Right - r.Left;
+            long hgt = (long)r.Bottom - r.Top;
+            if (w < 200 || hgt < 150) return true;
+            long area = w * hgt;
+            if (area > bestArea) {
+                bestArea = area;
+                best = h;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+    static bool IsProtectedShellClass(string cls) {
+        return (
+            cls == "Progman" ||
+            cls == "WorkerW" ||
+            cls == "Shell_TrayWnd" ||
+            cls == "Shell_SecondaryTrayWnd" ||
+            cls == "NotifyIconOverflowWindow" ||
+            cls == "TaskListThumbnailWnd" ||
+            cls == "ForegroundStaging" ||
+            cls == "MultitaskingViewFrame" ||
+            cls == "IPTip_Main_Window" ||
+            cls == "OSKMainClass" ||
+            cls == "IME" ||
+            cls == "MSCTFIME UI" ||
+            cls == "EdgeUiInputTopWndClass" ||
+            cls == "EdgeUiInputWndClass"
+        );
+    }
+    public static IntPtr[] GetBlockingWindowsAbove(IntPtr targetHwnd, int[] allowPids, int selfPid, string[] allowProcNames) {
+        List<IntPtr> result = new List<IntPtr>();
+        if (targetHwnd == IntPtr.Zero || !IsWindow(targetHwnd)) return result.ToArray();
+        HashSet<int> allowPidSet = new HashSet<int>();
+        if (allowPids != null) {
+            for (int i = 0; i < allowPids.Length; i++) allowPidSet.Add(allowPids[i]);
+        }
+        uint targetPid = GetWindowPid(targetHwnd);
+        if (targetPid != 0) allowPidSet.Add((int)targetPid);
+        allowPidSet.Add(selfPid);
+
+        HashSet<string> allowProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (allowProcNames != null) {
+            for (int i = 0; i < allowProcNames.Length; i++) {
+                if (!string.IsNullOrEmpty(allowProcNames[i])) allowProcs.Add(allowProcNames[i]);
+            }
+        }
+
+        RECT targetRect = new RECT();
+        bool hasTargetRect = (!IsIconic(targetHwnd)) && GetWindowRect(targetHwnd, out targetRect);
+
+        IntPtr cur = GetWindow(targetHwnd, GW_HWNDPREV);
+        int guard = 0;
+        while (cur != IntPtr.Zero && guard < 500) {
+            guard++;
+            if (IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloaked(cur)) {
+                if (GetWindow(cur, GW_OWNER) != targetHwnd) {
+                    uint pid = GetWindowPid(cur);
+                    if (pid != 0 && !allowPidSet.Contains((int)pid)) {
+                        string cls = GetWindowClassName(cur);
+                        if (!IsProtectedShellClass(cls)) {
+                            bool skipByProc = false;
+                            try {
+                                using (Process proc = Process.GetProcessById((int)pid)) {
+                                    if (allowProcs.Contains(proc.ProcessName)) skipByProc = true;
+                                }
+                            } catch { }
+                            if (!skipByProc) {
+                                RECT r;
+                                if (GetWindowRect(cur, out r)) {
+                                    long w = (long)r.Right - r.Left;
+                                    long hgt = (long)r.Bottom - r.Top;
+                                    if (w >= 24 && hgt >= 24 && (w >= 120 || hgt >= 120) && (w * hgt >= 12000)) {
+                                        bool overlaps = true;
+                                        if (hasTargetRect) {
+                                            long ix1 = Math.Max(r.Left, targetRect.Left);
+                                            long iy1 = Math.Max(r.Top, targetRect.Top);
+                                            long ix2 = Math.Min(r.Right, targetRect.Right);
+                                            long iy2 = Math.Min(r.Bottom, targetRect.Bottom);
+                                            long iw = ix2 - ix1;
+                                            long ih = iy2 - iy1;
+                                            overlaps = (iw > 0 && ih > 0 && (iw * ih >= 10000));
+                                        }
+                                        if (overlaps) result.Add(cur);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(cur, GW_HWNDPREV);
+        }
+        return result.ToArray();
+    }
+    public static bool ForceTopMostAndActivate(IntPtr hWnd, bool bounceTopMost) {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+        if (IsIconic(hWnd)) {
+            ShowWindow(hWnd, SW_RESTORE);
+        } else {
+            ShowWindow(hWnd, SW_SHOW);
+        }
+        AllowSetForegroundWindow(-1);
+        if (bounceTopMost) {
+            SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+
+        IntPtr fg = GetForegroundWindow();
+        uint curTid = GetCurrentThreadId();
+        uint tPid = 0;
+        uint targetTid = GetWindowThreadProcessId(hWnd, out tPid);
+        uint fgPid = 0;
+        uint fgTid = (fg != IntPtr.Zero) ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+
+        bool attFg = false;
+        bool attTgt = false;
+        try {
+            if (fgTid != 0 && fgTid != curTid) attFg = AttachThreadInput(curTid, fgTid, true);
+            if (targetTid != 0 && targetTid != curTid && targetTid != fgTid) attTgt = AttachThreadInput(curTid, targetTid, true);
+            BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+            SwitchToThisWindow(hWnd, true);
+        } finally {
+            if (attTgt) AttachThreadInput(curTid, targetTid, false);
+            if (attFg) AttachThreadInput(curTid, fgTid, false);
+        }
+        SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        return IsTopMost(hWnd);
+    }
+    public static bool DemoteTopMost(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+        if (!IsTopMost(hWnd)) return false;
+        return SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    }
+    public static IntPtr MinimizeWindowSafe(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return IntPtr.Zero;
+        IntPtr root = GetAncestor(hWnd, GA_ROOTOWNER);
+        IntPtr target = (root != IntPtr.Zero && IsWindow(root)) ? root : hWnd;
+        if (IsTopMost(target)) {
+            SetWindowPos(target, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+        }
+        if (target != hWnd && IsTopMost(hWnd)) {
+            SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+        }
+        ShowWindowAsync(target, SW_MINIMIZE);
+        if (target != hWnd) ShowWindowAsync(hWnd, SW_MINIMIZE);
+        return target;
+    }
+    public static void RestoreWindowSafe(IntPtr hWnd) {
+        if (hWnd != IntPtr.Zero && IsWindow(hWnd) && IsIconic(hWnd)) {
+            ShowWindowAsync(hWnd, SW_RESTORE);
+        }
     }
 }
 "@
@@ -136,13 +380,170 @@ function Get-SavedClassEp($st, [string]$ClsCode) {
     return 1
 }
 
+function Test-IsAdministrator {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $pr = New-Object Security.Principal.WindowsPrincipal($id)
+        return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+function Test-GuardScheduledTaskExists {
+    try {
+        $null = & schtasks.exe /Query /TN $GuardTaskName 2>$null
+        return ($LASTEXITCODE -eq 0)
+    } catch { return $false }
+}
+
+function Test-HasGuardAutoStart {
+    if (Test-GuardScheduledTaskExists) { return $true }
+    try {
+        $stDir = [Environment]::GetFolderPath("Startup")
+        return (@(Get-ChildItem -Path $stDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue).Count -gt 0)
+    } catch { return $false }
+}
+
+function Remove-LegacyStartupShortcuts {
+    try {
+        $stDir = [Environment]::GetFolderPath("Startup")
+        Get-ChildItem -Path $stDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+function Register-GuardScheduledTask {
+    if (-not (Test-IsAdministrator)) { return $false }
+    try {
+        $curUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        if (Test-Path $VbsPath) {
+            $execCmd = "wscript.exe"
+            $execArgs = "//B //NoLogo `"$VbsPath`" Daemon"
+        } else {
+            $execCmd = "powershell.exe"
+            $execArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode Daemon"
+        }
+        $uEsc = [System.Security.SecurityElement]::Escape($curUser)
+        $cEsc = [System.Security.SecurityElement]::Escape($execCmd)
+        $aEsc = [System.Security.SecurityElement]::Escape($execArgs)
+        $wEsc = [System.Security.SecurityElement]::Escape($ScriptDir)
+
+        $taskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>GeoPreClassGuard Elevated Auto-Start Daemon</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$uEsc</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$uEsc</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$cEsc</Command>
+      <Arguments>$aEsc</Arguments>
+      <WorkingDirectory>$wEsc</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+        $tmpXml = Join-Path $env:TEMP ("geo_guard_task_{0}.xml" -f $PID)
+        [System.IO.File]::WriteAllText($tmpXml, $taskXml, [System.Text.Encoding]::Unicode)
+        try {
+            $null = & schtasks.exe /Create /TN $GuardTaskName /XML $tmpXml /F 2>$null
+            $ok = ($LASTEXITCODE -eq 0)
+        } finally {
+            if (Test-Path $tmpXml) { Remove-Item -LiteralPath $tmpXml -Force -ErrorAction SilentlyContinue }
+        }
+        if ($ok) {
+            Remove-LegacyStartupShortcuts
+            return $true
+        }
+    } catch {}
+    return $false
+}
+
+function Unregister-GuardScheduledTask {
+    try {
+        $null = & schtasks.exe /Delete /TN $GuardTaskName /F 2>$null
+        return ($LASTEXITCODE -eq 0)
+    } catch { return $false }
+}
+
+function Send-LocalDaemonAction([hashtable]$Payload, [int]$TimeoutMs = 1500) {
+    $hc = $null
+    try {
+        $hc = New-Object System.Net.Http.HttpClient
+        $hc.Timeout = [TimeSpan]::FromMilliseconds($TimeoutMs)
+        $json = $Payload | ConvertTo-Json -Compress
+        $content = New-Object System.Net.Http.StringContent($json, [System.Text.Encoding]::UTF8, "application/json")
+        $resp = $hc.PostAsync("http://127.0.0.1:$LocalApiPort/action", $content).GetAwaiter().GetResult()
+        if ($resp -and $resp.IsSuccessStatusCode) {
+            $body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ($body) { return ($body | ConvertFrom-Json) }
+            return [PSCustomObject]@{ ok = $true }
+        }
+    } catch {} finally {
+        if ($hc) { try { $hc.Dispose() } catch {} }
+    }
+    return $null
+}
+
+function Start-GuardDaemonHidden([bool]$UseHotReload = $false) {
+    $modeWord = if ($UseHotReload) { "HotReload" } else { "Daemon" }
+    if (Test-Path $VbsPath) {
+        Start-Process -FilePath "wscript.exe" -ArgumentList "//B //NoLogo `"$VbsPath`" $modeWord" -WindowStyle Hidden
+    } else {
+        $extra = if ($UseHotReload) { " -HotReload" } else { "" }
+        Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode Daemon$extra" -WindowStyle Hidden
+    }
+}
+
 function Stop-AllOtherDaemons {
     $killed = 0
+    $failed = 0
     Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
         $_.ProcessId -ne $PID -and $_.CommandLine -match '-File\s+"?[^"]*guard_daemon\.ps1"?\s+-Mode\s+Daemon'
     } | ForEach-Object {
-        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-        $killed++
+        try {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop
+            $killed++
+        } catch {
+            $failed++
+        }
+    }
+    if ($failed -gt 0) {
+        $res = Send-LocalDaemonAction @{ type = "stop_daemon" } 1200
+        if ($res -and $res.ok) {
+            Start-Sleep -Milliseconds 350
+            $killed += $failed
+        }
     }
     return $killed
 }
@@ -270,6 +671,24 @@ function Find-UpcomingSlot($cfg, [string]$ClsCode, [double]$MinFrom = -2.0, [dou
     return $null
 }
 
+$script:TopMostAllowProcs = @(
+    "TabTip", "TextInputHost", "WindowsInputExperience", "osk",
+    "ctfmon", "ChsIME", "LockApp", "LogonUI", "Taskmgr",
+    "dwm", "csrss", "winlogon", "SearchHost",
+    "StartMenuExperienceHost", "ShellExperienceHost",
+    "sogoucloud", "SGTool", "SogouIme", "QQPYUser", "BaiduIME"
+)
+$script:KioskGuardActive  = $false
+$script:KioskWindowHwnd   = [IntPtr]::Zero
+$script:KioskPids         = @()
+$script:KioskLaunchedAt   = [datetime]::MinValue
+$script:LastPidRefreshAt  = [datetime]::MinValue
+$script:LastGuardTickAt   = [datetime]::MinValue
+$script:OskGraceUntil     = [datetime]::MinValue
+$script:MinimizedBlockers = New-Object System.Collections.Generic.List[Int64]
+$script:BlockerStrikes    = @{}
+$script:InOpenBoardApp    = $false
+
 function Get-BoardKioskProcesses {
     try {
         $profMark = ".board_kiosk_profile"
@@ -279,7 +698,156 @@ function Get-BoardKioskProcesses {
     } catch { return @() }
 }
 
-function Close-BoardKioskWindows {
+function Get-BoardKioskPids([bool]$ForceRefresh = $false) {
+    $nowDt = Get-Date
+    if ($ForceRefresh -or $script:KioskPids.Count -eq 0 -or (($nowDt - $script:LastPidRefreshAt).TotalSeconds -ge 10)) {
+        $procs = Get-BoardKioskProcesses
+        $script:KioskPids = @($procs | ForEach-Object { [int]$_.ProcessId })
+        $script:LastPidRefreshAt = $nowDt
+    }
+    return $script:KioskPids
+}
+
+function Get-BoardKioskWindowHandle([bool]$ForceRefresh = $false) {
+    if (-not $ForceRefresh -and [IdleWin32]::IsWindowValid($script:KioskWindowHwnd)) {
+        return $script:KioskWindowHwnd
+    }
+    $pids = @(Get-BoardKioskPids $true)
+    if ($pids.Count -eq 0) {
+        $script:KioskWindowHwnd = [IntPtr]::Zero
+        return [IntPtr]::Zero
+    }
+    $h = [IdleWin32]::FindBrowserWindow([int[]]$pids)
+    if ([IdleWin32]::IsWindowValid($h)) {
+        $script:KioskWindowHwnd = $h
+        $ownerPid = [int][IdleWin32]::GetWindowPid($h)
+        if ($ownerPid -gt 0 -and -not ($script:KioskPids -contains $ownerPid)) {
+            $script:KioskPids = @($script:KioskPids) + $ownerPid
+        }
+        return $h
+    }
+    return [IntPtr]::Zero
+}
+
+function Restore-MinimizedBlockers {
+    try {
+        foreach ($hVal in @($script:MinimizedBlockers)) {
+            $hPtr = New-Object System.IntPtr($hVal)
+            [IdleWin32]::RestoreWindowSafe($hPtr)
+        }
+    } catch {}
+    $script:MinimizedBlockers.Clear()
+}
+
+function Invoke-EnsureKioskTopMost([IntPtr]$KioskHwnd, [bool]$AllowMinimize = $true, [bool]$ForceInitial = $false) {
+    if (-not [IdleWin32]::IsWindowValid($KioskHwnd)) { return $false }
+    $pids = @(Get-BoardKioskPids $false)
+    $isMin = [IdleWin32]::IsWindowMinimized($KioskHwnd)
+    $isTop = [IdleWin32]::IsTopMost($KioskHwnd)
+    $blockers = @([IdleWin32]::GetBlockingWindowsAbove($KioskHwnd, [int[]]$pids, $PID, [string[]]$script:TopMostAllowProcs))
+
+    if (-not $ForceInitial -and -not $isMin -and $isTop -and $blockers.Count -eq 0) {
+        return $true
+    }
+
+    # 识别反复回抢置顶的顽固白板（15秒内再次压到已置顶大屏上方 >= 2次 -> 直接升级方案B最小化，避免反复拉锯闪烁）
+    $nowDt = Get-Date
+    $repeatOffenders = @()
+    if (-not $ForceInitial -and $blockers.Count -gt 0) {
+        foreach ($blk in $blockers) {
+            $k = $blk.ToInt64()
+            $rec = $script:BlockerStrikes[$k]
+            if ($rec -and (($nowDt - $rec.LastAt).TotalSeconds -le 15)) {
+                $rec.Count = [int]$rec.Count + 1
+                $rec.LastAt = $nowDt
+            } else {
+                $script:BlockerStrikes[$k] = [PSCustomObject]@{ Count = 1; LastAt = $nowDt }
+            }
+            if ([int]$script:BlockerStrikes[$k].Count -ge 2) {
+                $repeatOffenders += $blk
+            }
+        }
+    }
+
+    if ($AllowMinimize -and $repeatOffenders.Count -gt 0) {
+        foreach ($blk in $repeatOffenders) {
+            $minRoot = [IdleWin32]::MinimizeWindowSafe($blk)
+            if ($minRoot -ne [IntPtr]::Zero) {
+                $val = $minRoot.ToInt64()
+                if (-not $script:MinimizedBlockers.Contains($val)) {
+                    $script:MinimizedBlockers.Add($val) | Out-Null
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 60
+        [IdleWin32]::ForceTopMostAndActivate($KioskHwnd, $true) | Out-Null
+        $blockers = @([IdleWin32]::GetBlockingWindowsAbove($KioskHwnd, [int[]]$pids, $PID, [string[]]$script:TopMostAllowProcs))
+        if ($blockers.Count -eq 0 -and [IdleWin32]::IsTopMost($KioskHwnd) -and -not [IdleWin32]::IsWindowMinimized($KioskHwnd)) {
+            return $true
+        }
+    }
+
+    # 方案A：先将大屏本身拉起至 HWND_TOPMOST 并尝试激活前景焦点（零打扰其他软件）
+    [IdleWin32]::ForceTopMostAndActivate($KioskHwnd, ($blockers.Count -gt 0 -or $ForceInitial)) | Out-Null
+    Start-Sleep -Milliseconds 80
+    $blockers = @([IdleWin32]::GetBlockingWindowsAbove($KioskHwnd, [int[]]$pids, $PID, [string[]]$script:TopMostAllowProcs))
+    if ($blockers.Count -eq 0 -and [IdleWin32]::IsTopMost($KioskHwnd) -and -not [IdleWin32]::IsWindowMinimized($KioskHwnd)) {
+        return $true
+    }
+
+    # 方案B（软降级）：若仍有置顶白板挡在大屏前，先剥离其 HWND_TOPMOST 而不最小化它
+    foreach ($blk in $blockers) {
+        [IdleWin32]::DemoteTopMost($blk) | Out-Null
+    }
+    [IdleWin32]::ForceTopMostAndActivate($KioskHwnd, $true) | Out-Null
+    Start-Sleep -Milliseconds 80
+    $blockers = @([IdleWin32]::GetBlockingWindowsAbove($KioskHwnd, [int[]]$pids, $PID, [string[]]$script:TopMostAllowProcs))
+    if ($blockers.Count -eq 0) { return $true }
+
+    # 方案B（安全最小化兜底）：仍顽固盖在大屏前的白板/全屏窗口，仅最小化到任务栏（绝不关闭、不丢板书），延后时可一键恢复
+    if ($AllowMinimize) {
+        foreach ($blk in $blockers) {
+            $minRoot = [IdleWin32]::MinimizeWindowSafe($blk)
+            if ($minRoot -ne [IntPtr]::Zero) {
+                $val = $minRoot.ToInt64()
+                if (-not $script:MinimizedBlockers.Contains($val)) {
+                    $script:MinimizedBlockers.Add($val) | Out-Null
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 60
+        [IdleWin32]::ForceTopMostAndActivate($KioskHwnd, $true) | Out-Null
+    }
+    $remain = @([IdleWin32]::GetBlockingWindowsAbove($KioskHwnd, [int[]]$pids, $PID, [string[]]$script:TopMostAllowProcs))
+    return ($remain.Count -eq 0)
+}
+
+function Step-KioskTopMostGuard {
+    $nowDt = Get-Date
+    if (($nowDt - $script:LastGuardTickAt).TotalMilliseconds -lt 450) { return }
+    $script:LastGuardTickAt = $nowDt
+
+    if (-not $script:KioskGuardActive) { return }
+    if ($nowDt -lt $script:OskGraceUntil) { return }
+
+    $h = Get-BoardKioskWindowHandle $false
+    if (-not [IdleWin32]::IsWindowValid($h)) {
+        $pidsNow = @(Get-BoardKioskPids $true)
+        if ($pidsNow.Count -eq 0 -and (($nowDt - $script:KioskLaunchedAt).TotalSeconds -ge 6)) {
+            $script:KioskGuardActive = $false
+            $script:KioskWindowHwnd = [IntPtr]::Zero
+            $script:MinimizedBlockers.Clear()
+            $script:BlockerStrikes.Clear()
+        }
+        return
+    }
+    Invoke-EnsureKioskTopMost $h $true $false | Out-Null
+}
+
+function Close-BoardKioskWindows([bool]$WaitForExit = $false) {
+    $script:KioskGuardActive = $false
+    $script:KioskWindowHwnd = [IntPtr]::Zero
+    $script:KioskPids = @()
     $procs = Get-BoardKioskProcesses
     $closed = 0
     foreach ($p in $procs) {
@@ -288,22 +856,68 @@ function Close-BoardKioskWindows {
             $closed++
         } catch {}
     }
+    if ($WaitForExit -and $closed -gt 0) {
+        $deadline = (Get-Date).AddMilliseconds(1500)
+        while ((Get-Date) -lt $deadline) {
+            if ((Get-BoardKioskProcesses).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 100
+        }
+    }
     return ($closed -gt 0)
 }
 
-function Open-BoardApp([string]$ClsCode, [string]$TargetTime = "", [int]$OffsetMin = 0) {
-    try { [IdleWin32]::WakeDisplayNow() } catch {}
-    $exe = Get-BrowserExe
-    $stOpen = Get-RuntimeState
-    $savedEp = Get-SavedClassEp $stOpen $ClsCode
-    $qs = "?class=$ClsCode&locked=1&stage=prep&offset=$OffsetMin&ep=$savedEp"
-    if ($TargetTime -ne "") { $qs += "&target=$TargetTime" }
-    $uri = ([System.Uri]$HtmlPath).AbsoluteUri + $qs
-    $profDir = Join-Path $ScriptDir ".board_kiosk_profile"
-    if ($exe -like "*msedge.exe*") {
-        Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profDir`" --no-first-run --no-default-browser-check --kiosk `"$uri`" --edge-kiosk-type=fullscreen"
-    } else {
-        Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profDir`" --no-first-run --no-default-browser-check --kiosk `"$uri`""
+function Open-BoardApp([string]$ClsCode, [string]$TargetTime = "", [int]$OffsetMin = 0, [bool]$HoldStabilize = $false) {
+    if ($script:InOpenBoardApp) { return }
+    $script:InOpenBoardApp = $true
+    try {
+        try { [IdleWin32]::WakeDisplayNow() } catch {}
+        # 先清理可能被压在底层的旧 kiosk 实例，避免 Chromium 单例复用旧底层窗口或抢 Profile 锁
+        Close-BoardKioskWindows $true | Out-Null
+        $script:MinimizedBlockers.Clear()
+        $script:BlockerStrikes.Clear()
+
+        $exe = Get-BrowserExe
+        $stOpen = Get-RuntimeState
+        $savedEp = Get-SavedClassEp $stOpen $ClsCode
+        $qs = "?class=$ClsCode&locked=1&stage=prep&offset=$OffsetMin&ep=$savedEp"
+        if ($TargetTime -ne "") { $qs += "&target=$TargetTime" }
+        $uri = ([System.Uri]$HtmlPath).AbsoluteUri + $qs
+        $profDir = Join-Path $ScriptDir ".board_kiosk_profile"
+        if ($exe -like "*msedge.exe*") {
+            Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profDir`" --no-first-run --no-default-browser-check --kiosk `"$uri`" --edge-kiosk-type=fullscreen"
+        } else {
+            Start-Process -FilePath $exe -ArgumentList "--user-data-dir=`"$profDir`" --no-first-run --no-default-browser-check --kiosk `"$uri`""
+        }
+
+        $script:KioskLaunchedAt = Get-Date
+        $script:KioskGuardActive = $true
+        $script:KioskWindowHwnd = [IntPtr]::Zero
+        $script:KioskPids = @()
+
+        # 等待新浏览器主窗口句柄创建（同时响应本机 /status 心跳避免首屏卡顿），立即置顶并压制遮挡白板
+        $foundHwnd = [IntPtr]::Zero
+        $waitDeadline = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $waitDeadline) {
+            if (Get-Command Handle-LocalApiPending -ErrorAction SilentlyContinue) { Handle-LocalApiPending }
+            $foundHwnd = Get-BoardKioskWindowHandle $true
+            if ([IdleWin32]::IsWindowValid($foundHwnd)) { break }
+            Start-Sleep -Milliseconds 140
+        }
+
+        if ([IdleWin32]::IsWindowValid($foundHwnd)) {
+            Start-Sleep -Milliseconds 120
+            Invoke-EnsureKioskTopMost $foundHwnd $true $true | Out-Null
+            # 启动初期连守数轮，防止白板软件在 1~2 秒内自动回抢置顶
+            $burstRounds = if ($HoldStabilize) { 6 } else { 3 }
+            for ($r = 0; $r -lt $burstRounds; $r++) {
+                Start-Sleep -Milliseconds 320
+                if (Get-Command Handle-LocalApiPending -ErrorAction SilentlyContinue) { Handle-LocalApiPending }
+                if (-not [IdleWin32]::IsWindowValid($foundHwnd)) { break }
+                Invoke-EnsureKioskTopMost $foundHwnd $true $false | Out-Null
+            }
+        }
+    } finally {
+        $script:InOpenBoardApp = $false
     }
 }
 
@@ -314,7 +928,22 @@ if (-not $cfg) {
 }
 $cls = if ($cfg -and $cfg.current_blackboard_class) { [string]$cfg.current_blackboard_class } else { "10" }
 
+if ($Mode -eq "RegisterTask") {
+    if (-not (Test-IsAdministrator)) { exit 1 }
+    $regOk = Register-GuardScheduledTask
+    if (-not $regOk) { exit 2 }
+    Stop-AllOtherDaemons | Out-Null
+    Ensure-BoardNeverSleeps
+    Start-GuardDaemonHidden $false
+    exit 0
+}
+
 if ($Mode -eq "LaunchNow") {
+    # 优先委托已在后台运行的高权限守护进程拉起大屏，以获得完整的置顶与持续防遮挡守卫
+    $delegated = Send-LocalDaemonAction @{ type = "launch_now" } 1500
+    if ($delegated -and $delegated.ok) {
+        exit 0
+    }
     $offNow = if ($cfg) { [int]$cfg.clock_offset_minutes } else { 0 }
     $nearSlot = if ($cfg) { Find-UpcomingSlot $cfg $cls -3.0 25.0 } else { $null }
     $nearTarget = if ($nearSlot) { $nearSlot.timeStr } else { "" }
@@ -325,18 +954,25 @@ if ($Mode -eq "LaunchNow") {
         $stNow.snooze_slot = ""
         Write-JsonSafe $StatePath $stNow
     }
-    Open-BoardApp $cls $nearTarget $offNow
+    Open-BoardApp $cls $nearTarget $offNow $true
     exit 0
 }
 
 if ($Mode -eq "Uninstall") {
+    $hasTask = Test-GuardScheduledTaskExists
+    if ($hasTask -and (-not (Test-IsAdministrator)) -and (-not $SkipElevate)) {
+        try {
+            $p = Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode Uninstall -SkipElevate"
+            if ($p -and $p.ExitCode -eq 0) { exit 0 }
+        } catch {}
+    }
     $killed = Stop-AllOtherDaemons
-    $StartupDir = [Environment]::GetFolderPath("Startup")
-    Get-ChildItem -Path $StartupDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Unregister-GuardScheduledTask | Out-Null
+    Remove-LegacyStartupShortcuts
     if (Get-Command Remove-ObsoleteSyncShortcuts -ErrorAction SilentlyContinue) { Remove-ObsoleteSyncShortcuts }
 
     Write-Host "==========================================================" -ForegroundColor Yellow
-    Write-Host "  [已停止] 已关闭后台值守进程 ($killed 个) 并移除开机自启！" -ForegroundColor Green
+    Write-Host "  [已停止] 已关闭后台值守进程 ($killed 个) 并移除高权限计划任务与开机自启！" -ForegroundColor Green
     Write-Host "  * 💡 提示：若仅考试几天不弹窗，无需卸载！直接用手机端或黑板【设置 -> 考试免打扰】到期自动恢复。" -ForegroundColor Yellow
     Write-Host "  * 如需恢复开机值守：双击【一键部署开机值守到本班黑板.bat】。" -ForegroundColor Cyan
     Write-Host "==========================================================" -ForegroundColor Yellow
@@ -575,18 +1211,37 @@ if ($Mode -eq "Install") {
     }
 
     Write-JsonSafe $CfgPath $cfg
-    Stop-AllOtherDaemons | Out-Null
-    Repair-Shortcuts $cls $true
+    Repair-Shortcuts $cls $false
 
-    if (Test-Path $VbsPath) {
-        Start-Process -FilePath "wscript.exe" -ArgumentList "//B //NoLogo `"$VbsPath`" Daemon" -WindowStyle Hidden
-    } else {
-        Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode Daemon" -WindowStyle Hidden
+    $usedHighestTask = $false
+    if (Test-IsAdministrator) {
+        $usedHighestTask = Register-GuardScheduledTask
+        if ($usedHighestTask) {
+            Stop-AllOtherDaemons | Out-Null
+            Start-GuardDaemonHidden $false
+        }
+    } elseif (-not $SkipElevate) {
+        Write-Host "🛡️ 正在申请高权限开机计划任务（可压制管理员权限白板软件；若弹出授权窗请点【是】）..." -ForegroundColor Cyan
+        try {
+            $elevProc = Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode RegisterTask"
+            if ($elevProc -and $elevProc.ExitCode -eq 0 -and (Test-GuardScheduledTaskExists)) {
+                $usedHighestTask = $true
+            }
+        } catch {}
     }
+
+    if (-not $usedHighestTask) {
+        Stop-AllOtherDaemons | Out-Null
+        Repair-Shortcuts $cls $true
+        Start-GuardDaemonHidden $false
+    }
+
     $pLabel = if ($cfg.anchor_week_parity -eq "odd") { "单周" } else { "双周" }
+    $modeLabel = if ($usedHighestTask) { "高权限计划任务自启（可压制管理员级白板）" } else { "常规启动项自启（如需压制高权限白板，可右键管理员重跑部署）" }
     Ensure-BoardNeverSleeps
     Write-Host ""
     Write-Host "✅ 部署成功！本黑板已专属锁定【高三 ${cls}班】（本周：$pLabel，零黑框静默守护已启动）。" -ForegroundColor Green
+    Write-Host "✅ 自启与防遮挡级别：$modeLabel。" -ForegroundColor Green
     Write-Host "✅ 桌面已清理精简，仅保留唯一图标【地理课前通关(${cls}班)】。" -ForegroundColor Green
     Start-Sleep -Seconds 3
     exit 0
@@ -608,7 +1263,9 @@ if ($Mode -eq "CheckOnce") {
         }
     }
     $secTag = if ($cfg.PSObject.Properties['remote_control_secret'] -and ([string]$cfg.remote_control_secret).Trim()) { "SIGNED_HMAC" } else { "REPO_ONLY_NO_NTFY" }
-    Write-Output ("SCHEDULE_OK | Class=${cls}班 | Status=$pauseTxt | RemoteCtl=$secTag | Parity=$wp | Idle=$([math]::Round($idleSec,1))s | ActiveSlots=" + ($activeList -join ", "))
+    $elevTag = if (Test-IsAdministrator) { "ADMIN" } else { "STANDARD" }
+    $autoTag = if (Test-GuardScheduledTaskExists) { "TASK_HIGHEST" } elseif (Test-HasGuardAutoStart) { "STARTUP" } else { "NONE" }
+    Write-Output ("SCHEDULE_OK | Class=${cls}班 | Status=$pauseTxt | RemoteCtl=$secTag | Elev=$elevTag | AutoStart=$autoTag | Parity=$wp | Idle=$([math]::Round($idleSec,1))s | ActiveSlots=" + ($activeList -join ", "))
     exit 0
 }
 
@@ -624,8 +1281,10 @@ try {
 } catch {}
 
 if (Get-Command Remove-ObsoleteSyncShortcuts -ErrorAction SilentlyContinue) { Remove-ObsoleteSyncShortcuts }
-$StartupCheckDir = [Environment]::GetFolderPath("Startup")
-if (@(Get-ChildItem -Path $StartupCheckDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue).Count -gt 0) {
+if (Test-GuardScheduledTaskExists) {
+    Repair-Shortcuts $cls $false
+    Remove-LegacyStartupShortcuts
+} elseif (Test-HasGuardAutoStart) {
     Repair-Shortcuts $cls $true
 }
 Ensure-BoardNeverSleeps
@@ -899,6 +1558,13 @@ function Handle-LocalApiPending {
 
             $respJson = '{"ok":true}'
             $shouldCloseKiosk = $false
+            $shouldRestoreBlockers = $false
+            $shouldLaunchNow = $false
+            $shouldHotReload = $false
+            $shouldStopDaemon = $false
+            $launchCls = $cls
+            $launchTarget = ""
+            $launchOffset = 0
             if ($method -eq "OPTIONS") {
                 $respJson = ""
             } elseif ($reqPath -eq "/status") {
@@ -906,6 +1572,10 @@ function Handle-LocalApiPending {
                 $cSt  = Get-RuntimeState
                 $cSt.board_open_ping_ms = Get-NowMs
                 Write-JsonSafe $StatePath $cSt
+                if (-not $script:KioskGuardActive -and (Get-BoardKioskProcesses).Count -gt 0) {
+                    $script:KioskGuardActive = $true
+                    $script:KioskLaunchedAt = Get-Date
+                }
                 $cCls = [string]$cCfg.current_blackboard_class
                 $savedEp = Get-SavedClassEp $cSt $cCls
                 $todaySlots = @(Get-TodayActiveSlotTimes $cCfg $cCls)
@@ -941,7 +1611,26 @@ function Handle-LocalApiPending {
                 $willClose = $false
 
                 if ($act.type -eq "open_osk") {
+                    $script:OskGraceUntil = (Get-Date).AddSeconds(3)
                     Open-TouchKeyboard | Out-Null
+                } elseif ($act.type -eq "launch_now") {
+                    if (-not $script:InOpenBoardApp) {
+                        $launchOffset = if ($cCfg) { [int]$cCfg.clock_offset_minutes } else { 0 }
+                        $nearL = if ($cCfg) { Find-UpcomingSlot $cCfg $cCls -3.0 25.0 } else { $null }
+                        $launchTarget = if ($nearL) { [string]$nearL.timeStr } else { "" }
+                        $launchCls = $cCls
+                        if ($nearL) {
+                            $cSt.last_triggered_slot = $nearL.slotKey
+                            $cSt.last_triggered_ms = Get-NowMs
+                            $cSt.snooze_slot = ""
+                            Write-JsonSafe $StatePath $cSt
+                        }
+                        $shouldLaunchNow = $true
+                    }
+                } elseif ($act.type -eq "hot_reload") {
+                    $shouldHotReload = $true
+                } elseif ($act.type -eq "stop_daemon") {
+                    $shouldStopDaemon = $true
                 } elseif ($act.type -eq "set_pause") {
                     $cSt.pause_until_ms = [int64]$act.pauseUntilMs
                     $cSt.pause_label = [string]$act.pauseLabel
@@ -954,7 +1643,9 @@ function Handle-LocalApiPending {
                     $cSt.snooze_until_ms = (Get-NowMs) + ($sec * 1000)
                     $cSt.board_open_ping_ms = 0
                     Write-JsonSafe $StatePath $cSt
+                    $script:KioskGuardActive = $false
                     if ((Get-BoardKioskProcesses).Count -gt 0) { $shouldCloseKiosk = $true; $willClose = $true }
+                    $shouldRestoreBlockers = $true
                 } elseif ($act.type -eq "close_lock") {
                     $near = Find-UpcomingSlot $cCfg $cCls -5.0 25.0
                     if ($near) {
@@ -964,6 +1655,8 @@ function Handle-LocalApiPending {
                     $cSt.snooze_slot = ""
                     $cSt.board_open_ping_ms = 0
                     Write-JsonSafe $StatePath $cSt
+                    $script:KioskGuardActive = $false
+                    $script:MinimizedBlockers.Clear()
                     if ((Get-BoardKioskProcesses).Count -gt 0) { $shouldCloseKiosk = $true; $willClose = $true }
                 } elseif ($act.type -eq "sync_ep") {
                     if ($act.ep -and ([int]$act.ep -ge 1)) {
@@ -996,8 +1689,11 @@ function Handle-LocalApiPending {
                         $cCfg.current_blackboard_class = $newCls
                         $cSt.current_ep = Get-SavedClassEp $cSt $newCls
                         Write-JsonSafe $StatePath $cSt
-                        $hasSt = @(Get-ChildItem -Path ([Environment]::GetFolderPath("Startup")) -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue).Count -gt 0
-                        if ($hasSt) { Repair-Shortcuts $newCls $true }
+                        if (Test-GuardScheduledTaskExists) {
+                            Repair-Shortcuts $newCls $false
+                        } elseif (Test-HasGuardAutoStart) {
+                            Repair-Shortcuts $newCls $true
+                        }
                         $needHb = $true
                     }
                     Write-JsonSafe $CfgPath $cCfg
@@ -1025,7 +1721,22 @@ function Handle-LocalApiPending {
         }
         if ($shouldCloseKiosk) {
             Start-Sleep -Milliseconds 120
-            Close-BoardKioskWindows | Out-Null
+            Close-BoardKioskWindows $false | Out-Null
+        }
+        if ($shouldRestoreBlockers) {
+            Restore-MinimizedBlockers
+        }
+        if ($shouldLaunchNow) {
+            Open-BoardApp $launchCls $launchTarget $launchOffset $false
+        }
+        if ($shouldHotReload) {
+            Invoke-HotReloadExit
+        }
+        if ($shouldStopDaemon) {
+            if ($UdpListener) { try { $UdpListener.Close() } catch {} }
+            if ($ApiListener) { try { $ApiListener.Stop() } catch {} }
+            if ($GlobalMutex) { try { $GlobalMutex.ReleaseMutex(); $GlobalMutex.Dispose() } catch {} }
+            exit 0
         }
     }
 }
@@ -1206,6 +1917,7 @@ while ($true) {
 
     for ($i = 0; $i -lt 8; $i++) {
         Handle-LocalApiPending
+        Step-KioskTopMostGuard
         Poll-AsyncJobs
         if ($UdpListener -and $UdpListener.Available -gt 0) {
             try {

@@ -1,6 +1,6 @@
 {
-    "build_version":  "20261126.152102",
-    "published_at":  "2026-11-26 15:21:07",
+    "build_version":  "20261129.205055",
+    "published_at":  "2026-11-29 20:50:58",
     "episode_count":  28,
     "files":  [
                   {
@@ -11,7 +11,7 @@
                   {
                       "path":  "geo_bank_data.js",
                       "size":  194284,
-                      "sha256":  "6c5359c716c101d9ede570ea12aa1353612332c20548f4b7ae67221b8b8942f4"
+                      "sha256":  "c4000bb7355993b2efbf69d44a04fe1b91e19783526e0fa6fdccec1cada3503c"
                   },
                   {
                       "path":  "geo_maps.js",
@@ -20,8 +20,8 @@
                   },
                   {
                       "path":  "guard_daemon.ps1",
-                      "size":  59638,
-                      "sha256":  "1cba8b0f51565ae8aaaf557a67ff3956910c7ae17cbc26a88cc513eddd64296e"
+                      "size":  91202,
+                      "sha256":  "807b9c1991b4840b1b8bd6dda267c6aff947b04ca98dd94e5a7aff872e463cdf"
                   },
                   {
                       "path":  "guard_launcher.vbs",
@@ -35,8 +35,8 @@
                   },
                   {
                       "path":  "sync_updater.ps1",
-                      "size":  12356,
-                      "sha256":  "7e3bd91e6a5623b6b21c94aa091ede6e2d1c77f28e44b02225bb788a56097b34"
+                      "size":  13188,
+                      "sha256":  "696c53afa218766d71ddf9da3c6d9dd13bbd4d53f2cfd506c46db90b4ff7d30f"
                   },
                   {
                       "path":  "一键停止自动弹窗.bat",

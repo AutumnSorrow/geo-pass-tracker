@@ -250,14 +250,30 @@ if (-not $LibraryOnly) {
 
     if ($Interactive -and ($resCode -like "UPDATED_DAEMON*")) {
         $StartupDir = [Environment]::GetFolderPath("Startup")
-        $HasInstalled = @(Get-ChildItem -Path $StartupDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue).Count -gt 0
+        $HasTask = $false
+        try {
+            $null = & schtasks.exe /Query /TN "GeoPreClassGuard" 2>$null
+            $HasTask = ($LASTEXITCODE -eq 0)
+        } catch {}
+        $HasInstalled = $HasTask -or (@(Get-ChildItem -Path $StartupDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue).Count -gt 0)
         if ($HasInstalled) {
-            Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-                $_.ProcessId -ne $PID -and $_.CommandLine -match '-File\s+"?[^"]*guard_daemon\.ps1"?\s+-Mode\s+Daemon(\s+-HotReload)?\s*$'
-            } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            $VbsPath = Join-Path $TargetDir "guard_launcher.vbs"
-            if (Test-Path $VbsPath) {
-                Start-Process -FilePath "wscript.exe" -ArgumentList "//B //NoLogo `"$VbsPath`" HotReload" -WindowStyle Hidden
+            $reloadedViaApi = $false
+            try {
+                $hc = New-Object System.Net.Http.HttpClient
+                $hc.Timeout = [TimeSpan]::FromMilliseconds(1500)
+                $ct = New-Object System.Net.Http.StringContent('{"type":"hot_reload"}', [System.Text.Encoding]::UTF8, "application/json")
+                $resp = $hc.PostAsync("http://127.0.0.1:18768/action", $ct).GetAwaiter().GetResult()
+                if ($resp -and $resp.IsSuccessStatusCode) { $reloadedViaApi = $true }
+                $hc.Dispose()
+            } catch {}
+            if (-not $reloadedViaApi) {
+                Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+                    $_.ProcessId -ne $PID -and $_.CommandLine -match '-File\s+"?[^"]*guard_daemon\.ps1"?\s+-Mode\s+Daemon(\s+-HotReload)?\s*$'
+                } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+                $VbsPath = Join-Path $TargetDir "guard_launcher.vbs"
+                if (Test-Path $VbsPath) {
+                    Start-Process -FilePath "wscript.exe" -ArgumentList "//B //NoLogo `"$VbsPath`" HotReload" -WindowStyle Hidden
+                }
             }
             Write-Host "🔄 已无感平滑重启新版后台值守进程！" -ForegroundColor Green
         }
