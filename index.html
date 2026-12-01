@@ -1141,8 +1141,13 @@ function renderBoardStatusUI() {
         ? `<span style="color:#6EE7B7;font-size:12.5px;font-weight:900;white-space:nowrap;">🟢 在线</span>`
         : `<span style="color:#94A3B8;font-size:12.5px;font-weight:800;white-space:nowrap;">⚪ 离线</span>`;
       const dndLine = isPaused
-        ? `<div style="margin-top:6px;font-size:11.5px;color:#FDE68A;background:rgba(245,158,11,0.18);padding:3px 7px;border-radius:6px;">⏸ 免打扰至 ${eff.label}</div>`
+        ? `<div style="margin-top:6px;font-size:11.5px;color:#FDE68A;background:rgba(245,158,11,0.18);padding:3px 7px;border-radius:6px;">⏸ 免打扰至 ${escapeHtml(eff.label)}</div>`
         : `<div style="margin-top:6px;font-size:11.5px;color:#6EE7B7;">🛡️ 自动弹窗：正常开启</div>`;
+      const metaTags = [];
+      if (hb && hb.elev) metaTags.push(hb.elev === "ADMIN" ? "高权限" : "普通权限");
+      if (hb && typeof hb.offsetMin === "number") metaTags.push(`校时${hb.offsetMin >= 0 ? "+" : ""}${hb.offsetMin}m`);
+      const metaLine = metaTags.length ? `<div style="font-size:11px;color:#93C5FD;margin-top:3px;white-space:nowrap;">${escapeHtml(metaTags.join(" · "))}</div>` : "";
+      const diagLine = (hb && hb.diag) ? `<div style="font-size:10.5px;color:#94A3B8;margin-top:3px;word-break:break-all;line-height:1.35;">📋 ${escapeHtml(hb.diag)}</div>` : "";
       return `<div style="background:#081020;border:1px solid ${isOnline?'rgba(16,185,129,0.45)':'var(--border)'};border-radius:10px;padding:10px;min-width:0;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:5px;white-space:nowrap;">
           <b style="font-size:14.5px;color:#FFF;">高三 ${c}班</b>${stBadge}
@@ -1150,6 +1155,8 @@ function renderBoardStatusUI() {
         <div style="font-size:12px;color:var(--muted);white-space:nowrap;">进度：${hb&&hb.ep ? `第 ${hb.ep} 期` : '暂无记录'} ${hb&&hb.ep ? `<a href="javascript:void(0)" style="color:var(--gold);margin-left:3px;" onclick="jumpToBoardEp('${c}班',${hb.ep})">[打勾]</a>` : ''}</div>
         <div style="font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;">心跳：${hb&&hb.ts ? fmtShortTime(hb.ts) : '未开机/离线'}</div>
         ${dndLine}
+        ${metaLine}
+        ${diagLine}
       </div>`;
     }).join("");
   }

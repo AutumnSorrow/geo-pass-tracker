@@ -1,6 +1,6 @@
 {
-    "build_version":  "20261129.205055",
-    "published_at":  "2026-11-29 20:50:58",
+    "build_version":  "20261201.133721",
+    "published_at":  "2026-12-01 13:37:24",
     "episode_count":  28,
     "files":  [
                   {
@@ -11,7 +11,7 @@
                   {
                       "path":  "geo_bank_data.js",
                       "size":  194284,
-                      "sha256":  "c4000bb7355993b2efbf69d44a04fe1b91e19783526e0fa6fdccec1cada3503c"
+                      "sha256":  "f45b566941b6839c47a69a6357ac1ffdc4cc583eadc8be28512b5846d4c17b49"
                   },
                   {
                       "path":  "geo_maps.js",
@@ -20,8 +20,8 @@
                   },
                   {
                       "path":  "guard_daemon.ps1",
-                      "size":  91202,
-                      "sha256":  "807b9c1991b4840b1b8bd6dda267c6aff947b04ca98dd94e5a7aff872e463cdf"
+                      "size":  98055,
+                      "sha256":  "826c505ffbfe86c1c01cf1a25566868d95598af32735ad6e3b12d7a52a052cc2"
                   },
                   {
                       "path":  "guard_launcher.vbs",

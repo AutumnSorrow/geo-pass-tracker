@@ -14,6 +14,7 @@ $ScriptDir     = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $HtmlPath      = Join-Path $ScriptDir "地理课前通关大屏.html"
 $CfgPath       = Join-Path $ScriptDir "schedule_config.json"
 $StatePath     = Join-Path $ScriptDir "runtime_state.json"
+$DiagLogPath   = Join-Path $ScriptDir "guard_diag.log"
 $SyncPath      = Join-Path $ScriptDir "sync_updater.ps1"
 $VbsPath       = Join-Path $ScriptDir "guard_launcher.vbs"
 $GuardTaskName = "GeoPreClassGuard"
@@ -38,6 +39,8 @@ public static class IdleWin32 {
     struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
 
     delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -83,6 +86,8 @@ public static class IdleWin32 {
     [DllImport("user32.dll")] static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int dwProcessId);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     public static double GetIdleSeconds() {
@@ -115,11 +120,20 @@ public static class IdleWin32 {
     }
     public static bool IsForegroundFullscreen() {
         IntPtr hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return false;
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || IsWindowCloaked(hwnd)) return false;
         string cls = GetWindowClassName(hwnd);
-        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
+        if (IsProtectedShellClass(cls) || cls == "ApplicationManager_DesktopShellWindow") return false;
         RECT r;
         if (!GetWindowRect(hwnd, out r)) return false;
+        IntPtr hMon = MonitorFromWindow(hwnd, 2);
+        if (hMon != IntPtr.Zero) {
+            MONITORINFO mi = new MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            if (GetMonitorInfo(hMon, ref mi)) {
+                return (r.Left <= mi.rcMonitor.Left + 2 && r.Top <= mi.rcMonitor.Top + 2 &&
+                        r.Right >= mi.rcMonitor.Right - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2);
+            }
+        }
         int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
         return (r.Left <= 0 && r.Top <= 0 && (r.Right - r.Left) >= sw && (r.Bottom - r.Top) >= sh);
     }
@@ -333,6 +347,33 @@ function Read-JsonSafe([string]$Path) {
 
 function Write-JsonSafe([string]$Path, $Obj) {
     try { [System.IO.File]::WriteAllText($Path, ($Obj | ConvertTo-Json -Depth 8), $Utf8NoBom) } catch {}
+}
+
+$script:LastDiagSummary = ""
+$script:DiagThrottleMap = @{}
+$script:MissedLoggedSlots = @{}
+
+function Write-GuardDiagLog([string]$Tag, [string]$Msg, [string]$ThrottleKey = "", [int]$ThrottleSec = 0) {
+    try {
+        if ($ThrottleKey -and $ThrottleSec -gt 0) {
+            $nowDt = Get-Date
+            if ($script:DiagThrottleMap.ContainsKey($ThrottleKey) -and (($nowDt - $script:DiagThrottleMap[$ThrottleKey]).TotalSeconds -lt $ThrottleSec)) {
+                return
+            }
+            $script:DiagThrottleMap[$ThrottleKey] = $nowDt
+        }
+        $line = "[{0}] [{1}] {2}`r`n" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $Tag, $Msg
+        if ((Test-Path $DiagLogPath) -and ((Get-Item -LiteralPath $DiagLogPath).Length -gt 131072)) {
+            $tail = @(Get-Content -LiteralPath $DiagLogPath -Tail 200 -Encoding UTF8 -ErrorAction SilentlyContinue)
+            [System.IO.File]::WriteAllText($DiagLogPath, (($tail -join "`r`n") + "`r`n"), $Utf8NoBom)
+        }
+        [System.IO.File]::AppendAllText($DiagLogPath, $line, $Utf8NoBom)
+    } catch {}
+}
+
+function Set-LastDiagSummary([string]$Text) {
+    if ($Text.Length -gt 110) { $Text = $Text.Substring(0, 110) }
+    $script:LastDiagSummary = $Text
 }
 
 function Get-RuntimeState {
@@ -771,6 +812,10 @@ function Invoke-EnsureKioskTopMost([IntPtr]$KioskHwnd, [bool]$AllowMinimize = $t
 
     if ($AllowMinimize -and $repeatOffenders.Count -gt 0) {
         foreach ($blk in $repeatOffenders) {
+            $blkPid = [int][IdleWin32]::GetWindowPid($blk)
+            $blkName = ""
+            try { $blkName = (Get-Process -Id $blkPid -ErrorAction SilentlyContinue).ProcessName } catch {}
+            Write-GuardDiagLog "TOP_GUARD" "Repeat blocker minimized: proc=$blkName pid=$blkPid" "min_$blkPid" 15
             $minRoot = [IdleWin32]::MinimizeWindowSafe($blk)
             if ($minRoot -ne [IntPtr]::Zero) {
                 $val = $minRoot.ToInt64()
@@ -807,6 +852,10 @@ function Invoke-EnsureKioskTopMost([IntPtr]$KioskHwnd, [bool]$AllowMinimize = $t
     # 方案B（安全最小化兜底）：仍顽固盖在大屏前的白板/全屏窗口，仅最小化到任务栏（绝不关闭、不丢板书），延后时可一键恢复
     if ($AllowMinimize) {
         foreach ($blk in $blockers) {
+            $blkPid = [int][IdleWin32]::GetWindowPid($blk)
+            $blkName = ""
+            try { $blkName = (Get-Process -Id $blkPid -ErrorAction SilentlyContinue).ProcessName } catch {}
+            Write-GuardDiagLog "TOP_GUARD" "Stubborn blocker minimized: proc=$blkName pid=$blkPid" "smin_$blkPid" 15
             $minRoot = [IdleWin32]::MinimizeWindowSafe($blk)
             if ($minRoot -ne [IntPtr]::Zero) {
                 $val = $minRoot.ToInt64()
@@ -947,7 +996,7 @@ if ($Mode -eq "LaunchNow") {
     $offNow = if ($cfg) { [int]$cfg.clock_offset_minutes } else { 0 }
     $nearSlot = if ($cfg) { Find-UpcomingSlot $cfg $cls -3.0 25.0 } else { $null }
     $nearTarget = if ($nearSlot) { $nearSlot.timeStr } else { "" }
-    if ($nearSlot) {
+    if ($nearSlot -and $nearSlot.diffMin -le 10.0) {
         $stNow = Get-RuntimeState
         $stNow.last_triggered_slot = $nearSlot.slotKey
         $stNow.last_triggered_ms = Get-NowMs
@@ -1302,6 +1351,11 @@ function Get-LocalBuildVer {
     return "20261118"
 }
 
+$initElev = if (Test-IsAdministrator) { "ADMIN" } else { "STD" }
+$initAuto = if (Test-GuardScheduledTaskExists) { "TASK" } elseif (Test-HasGuardAutoStart) { "STARTUP" } else { "NONE" }
+$initOff  = if ($cfg) { [int]$cfg.clock_offset_minutes } else { 0 }
+Write-GuardDiagLog "STARTUP" "Daemon PID=$PID cls=${cls}班 elev=$initElev auto=$initAuto offset=${initOff}m ver=$(Get-LocalBuildVer) hotReload=$HotReload"
+
 function Get-CanonicalControlString($ctlObj) {
     $upd = if ($ctlObj -and $ctlObj.PSObject.Properties['updated_at'] -and $ctlObj.updated_at) { [int64]$ctlObj.updated_at } else { [int64]0 }
     $parts = @()
@@ -1404,6 +1458,8 @@ function Start-AsyncHeartbeat($curCfg, $curState) {
     try {
         $cCode = [string]$curCfg.current_blackboard_class
         $epVal = Get-SavedClassEp $curState $cCode
+        $hbElev = if (Test-IsAdministrator) { "ADMIN" } else { "STD" }
+        $hbAuto = if (Test-GuardScheduledTaskExists) { "TASK" } elseif (Test-HasGuardAutoStart) { "STARTUP" } else { "NONE" }
         $payload = [PSCustomObject]@{
             cls          = "${cCode}班"
             clsCode      = $cCode
@@ -1412,6 +1468,11 @@ function Start-AsyncHeartbeat($curCfg, $curState) {
             ep           = [int]$epVal
             pauseUntilMs = [int64]$curState.pause_until_ms
             pauseLabel   = [string]$curState.pause_label
+            offsetMin    = [int]$curCfg.clock_offset_minutes
+            elev         = $hbElev
+            autoStart    = $hbAuto
+            lastTrig     = [string]$curState.last_triggered_slot
+            diag         = [string]$script:LastDiagSummary
             ts           = (Get-NowMs)
         } | ConvertTo-Json -Compress
         $sb = {
@@ -1619,12 +1680,13 @@ function Handle-LocalApiPending {
                         $nearL = if ($cCfg) { Find-UpcomingSlot $cCfg $cCls -3.0 25.0 } else { $null }
                         $launchTarget = if ($nearL) { [string]$nearL.timeStr } else { "" }
                         $launchCls = $cCls
-                        if ($nearL) {
+                        if ($nearL -and $nearL.diffMin -le 10.0) {
                             $cSt.last_triggered_slot = $nearL.slotKey
                             $cSt.last_triggered_ms = Get-NowMs
                             $cSt.snooze_slot = ""
                             Write-JsonSafe $StatePath $cSt
                         }
+                        Write-GuardDiagLog "MANUAL_OPEN" "launch_now cls=${cCls}班 target=$launchTarget"
                         $shouldLaunchNow = $true
                     }
                 } elseif ($act.type -eq "hot_reload") {
@@ -1647,7 +1709,7 @@ function Handle-LocalApiPending {
                     if ((Get-BoardKioskProcesses).Count -gt 0) { $shouldCloseKiosk = $true; $willClose = $true }
                     $shouldRestoreBlockers = $true
                 } elseif ($act.type -eq "close_lock") {
-                    $near = Find-UpcomingSlot $cCfg $cCls -5.0 25.0
+                    $near = Find-UpcomingSlot $cCfg $cCls -5.0 10.0
                     if ($near) {
                         $cSt.last_triggered_slot = $near.slotKey
                         $cSt.last_triggered_ms = Get-NowMs
@@ -1822,67 +1884,107 @@ while ($true) {
         $isPausedMode = ([int64]$st.pause_until_ms -gt $nowMs)
         $isBoardAlreadyOpen = (($nowMs - [int64]$st.board_open_ping_ms) -lt 8000)
 
-        if (-not $isPausedMode -and -not $isBoardAlreadyOpen) {
-            $now = (Get-Date).AddMinutes($offset)
-            $wp  = Get-WeekParity $now $cfg
-            $dow = [int]$now.DayOfWeek; if ($dow -eq 0) { $dow = 7 }
-            $daySlots = $cfg.schedules.$cls."$dow"
+        $now = (Get-Date).AddMinutes($offset)
+        $wp  = Get-WeekParity $now $cfg
+        $dow = [int]$now.DayOfWeek; if ($dow -eq 0) { $dow = 7 }
+        $daySlots = $cfg.schedules.$cls."$dow"
 
-            if ($daySlots) {
-                foreach ($s in $daySlots) {
-                    if ($s.week -ne "all" -and $s.week -ne $wp) { continue }
-                    $slotTimeStr = [string]$s.time
-                    $targetTime  = Get-SlotDateTime $now $slotTimeStr
-                    $minsToClass = ($targetTime - $now).TotalMinutes
-                    $slotKey     = "$($now.ToString('yyyyMMdd'))_${cls}_$slotTimeStr"
+        if ($daySlots) {
+            foreach ($s in $daySlots) {
+                if ($s.week -ne "all" -and $s.week -ne $wp) { continue }
+                $slotTimeStr = [string]$s.time
+                $targetTime  = Get-SlotDateTime $now $slotTimeStr
+                $minsToClass = ($targetTime - $now).TotalMinutes
+                $slotKey     = "$($now.ToString('yyyyMMdd'))_${cls}_$slotTimeStr"
 
-                    if ($st.snooze_slot -eq $slotKey) {
-                        if ($nowMs -lt [int64]$st.snooze_until_ms) { continue }
-                        $st.snooze_slot = ""
-                        # 延后到期后若距上课不足 90 秒（1.5 分钟），不再强行弹窗打扰上课
-                        if ($minsToClass -ge 1.5 -and $minsToClass -le 15.0) {
-                            $st.last_triggered_slot = $slotKey
-                            $st.last_triggered_ms = $nowMs
-                            Write-JsonSafe $StatePath $st
-                            Open-BoardApp $cls $slotTimeStr $offset
-                            break
-                        } else {
-                            $st.last_triggered_slot = $slotKey
-                            $st.last_triggered_ms = $nowMs
-                            Write-JsonSafe $StatePath $st
-                            continue
-                        }
+                $isMorningSlot = ($slotTimeStr -lt "07:30")
+                $minBound = 0.5
+                $maxBound = if ($isMorningSlot) { [math]::Max($leadMin, 8.0) } else { [math]::Max($leadMin, 6.0) }
+
+                # 若已错过窗口且本节未触发，记一次明确诊断日志并推送心跳，杜绝静默漏弹黑盒
+                if ($minsToClass -lt $minBound -and $minsToClass -ge -2.0 -and $st.last_triggered_slot -ne $slotKey -and -not $script:MissedLoggedSlots.ContainsKey($slotKey)) {
+                    $script:MissedLoggedSlots[$slotKey] = $true
+                    $missDetail = if ($isPausedMode) { "PAUSED($($st.pause_label))" } elseif ($isBoardAlreadyOpen) { "BOARD_OPEN" } else { if ($script:LastDiagSummary) { $script:LastDiagSummary } else { "NO_IDLE_MATCH" } }
+                    Write-GuardDiagLog "WINDOW_MISSED" "slot=$slotKey offset=${offset}m reason=$missDetail"
+                    Set-LastDiagSummary ("MISS $slotTimeStr $missDetail")
+                    $script:NeedImmediateHb = $true
+                    continue
+                }
+
+                if ($isPausedMode) {
+                    if ($minsToClass -le $maxBound -and $minsToClass -ge $minBound) {
+                        Write-GuardDiagLog "WINDOW_SKIP" "slot=$slotKey reason=PAUSED until=$($st.pause_label)" "skip_$slotKey" 60
+                        Set-LastDiagSummary ("PAUSED $slotTimeStr until $($st.pause_label)")
+                    }
+                    continue
+                }
+                if ($isBoardAlreadyOpen) {
+                    if ($minsToClass -le $maxBound -and $minsToClass -ge $minBound -and $st.last_triggered_slot -ne $slotKey) {
+                        Write-GuardDiagLog "WINDOW_SKIP" "slot=$slotKey reason=BOARD_ALREADY_OPEN" "skip_$slotKey" 30
+                    }
+                    continue
+                }
+
+                if ($st.snooze_slot -eq $slotKey) {
+                    if ($nowMs -lt [int64]$st.snooze_until_ms) { continue }
+                    $st.snooze_slot = ""
+                    # 延后到期后若距上课仍 >= 30 秒（0.5 分钟），立即弹出
+                    if ($minsToClass -ge 0.5 -and $minsToClass -le 15.0) {
+                        $st.last_triggered_slot = $slotKey
+                        $st.last_triggered_ms = $nowMs
+                        Write-JsonSafe $StatePath $st
+                        $mRound = [math]::Round($minsToClass, 1)
+                        Write-GuardDiagLog "TRIGGER_SNOOZE" "slot=$slotKey minsToClass=$mRound offset=${offset}m"
+                        Set-LastDiagSummary ("TRIG_SNOOZE $slotTimeStr @-${mRound}m")
+                        $script:NeedImmediateHb = $true
+                        Open-BoardApp $cls $slotTimeStr $offset
+                        break
+                    } else {
+                        $st.last_triggered_slot = $slotKey
+                        $st.last_triggered_ms = $nowMs
+                        Write-JsonSafe $StatePath $st
+                        Write-GuardDiagLog "SNOOZE_EXPIRED" "slot=$slotKey minsToClass=$([math]::Round($minsToClass,1)) skipped"
+                        continue
+                    }
+                }
+
+                if ($st.last_triggered_slot -eq $slotKey) { continue }
+
+                if ($minsToClass -le $maxBound -and $minsToClass -ge $minBound) {
+                    $idleSec = [IdleWin32]::GetIdleSeconds()
+                    $fg = Get-ForegroundAppName
+                    $shellApps = @("explorer", "SearchHost", "ShellExperienceHost", "StartMenuExperienceHost", "LockApp")
+                    $busyApps = @("POWERPNT", "wpp", "wps", "et", "EasiNote", "HiteBoard", "AcroRd32", "FoxitReader", "PotPlayerMini64", "vlc")
+                    $isRealFullscreen = ([IdleWin32]::IsForegroundFullscreen()) -and (-not ($fg -in $shellApps))
+                    $isTeachingActive = ($fg -in $busyApps) -or $isRealFullscreen
+
+                    # 阶梯防拖堂空闲门槛：课前 6~3 分钟防上节拖堂，临近上课 3 分钟内自动降档，避免课间偶发碰屏凑不满 75s 导致整节漏弹
+                    if ($isMorningSlot) {
+                        $needIdle = if ($minsToClass -gt 3.0) { 20.0 } else { 10.0 }
+                    } elseif ($minsToClass -gt 3.0) {
+                        $needIdle = if ($isTeachingActive) { [math]::Min([math]::Max($reqIdle, 45.0), 55.0) } else { [math]::Min($reqIdle, 20.0) }
+                    } elseif ($minsToClass -gt 1.8) {
+                        $needIdle = if ($isTeachingActive) { 25.0 } else { 12.0 }
+                    } else {
+                        $needIdle = if ($isTeachingActive) { 12.0 } else { 8.0 }
                     }
 
-                    if ($st.last_triggered_slot -eq $slotKey) { continue }
-
-                    # 严禁临近打铃或上课后自动弹窗！距上课不足 90 秒（1.5 分钟）不再自动弹，避免跳出来只剩 10 秒
-                    $isMorningSlot = ($slotTimeStr -lt "07:30")
-                    $minBound = 1.5
-                    $maxBound = if ($isMorningSlot) { [math]::Max($leadMin, 8.0) } else { $leadMin }
-
-                    if ($minsToClass -le $maxBound -and $minsToClass -ge $minBound) {
-                        $idleSec = [IdleWin32]::GetIdleSeconds()
-                        $fg = Get-ForegroundAppName
-                        $shellApps = @("explorer", "SearchHost", "ShellExperienceHost", "StartMenuExperienceHost", "LockApp")
-                        $busyApps = @("POWERPNT", "wpp", "wps", "et", "EasiNote", "HiteBoard", "AcroRd32", "FoxitReader", "PotPlayerMini64", "vlc")
-                        $isRealFullscreen = ([IdleWin32]::IsForegroundFullscreen()) -and (-not ($fg -in $shellApps))
-                        $isTeachingActive = ($fg -in $busyApps) -or $isRealFullscreen
-                        if ($isMorningSlot) {
-                            $needIdle = 25.0
-                        } elseif ($isTeachingActive) {
-                            $needIdle = [math]::Min([math]::Max($reqIdle, 75.0), 90.0)
-                        } else {
-                            $needIdle = [math]::Min($reqIdle, 35.0)
-                        }
-
-                        if ($idleSec -ge $needIdle) {
-                            $st.last_triggered_slot = $slotKey
-                            $st.last_triggered_ms = $nowMs
-                            Write-JsonSafe $StatePath $st
-                            Open-BoardApp $cls $slotTimeStr $offset
-                            break
-                        }
+                    if ($idleSec -ge $needIdle) {
+                        $st.last_triggered_slot = $slotKey
+                        $st.last_triggered_ms = $nowMs
+                        Write-JsonSafe $StatePath $st
+                        $mRound = [math]::Round($minsToClass, 1)
+                        $iRound = [math]::Round($idleSec, 0)
+                        Write-GuardDiagLog "TRIGGER_OPEN" "slot=$slotKey mins=$mRound idle=${iRound}s/${needIdle}s fg=$fg full=$isRealFullscreen offset=${offset}m"
+                        Set-LastDiagSummary ("TRIG $slotTimeStr @-${mRound}m idle=${iRound}s fg=$fg")
+                        $script:NeedImmediateHb = $true
+                        Open-BoardApp $cls $slotTimeStr $offset
+                        break
+                    } else {
+                        $mRound = [math]::Round($minsToClass, 1)
+                        $iRound = [math]::Round($idleSec, 0)
+                        Write-GuardDiagLog "WINDOW_SKIP" "slot=$slotKey mins=$mRound idle=${iRound}s/${needIdle}s fg=$fg full=$isRealFullscreen offset=${offset}m" "idle_$slotKey" 20
+                        Set-LastDiagSummary ("WAIT $slotTimeStr @-${mRound}m idle=${iRound}/${needIdle}s fg=$fg")
                     }
                 }
             }
@@ -1913,7 +2015,9 @@ while ($true) {
                 Start-AsyncHeartbeat $cfg $stAfter
             }
         }
-    } catch {}
+    } catch {
+        Write-GuardDiagLog "LOOP_ERR" $_.Exception.Message "loop_err" 60
+    }
 
     for ($i = 0; $i -lt 8; $i++) {
         Handle-LocalApiPending
