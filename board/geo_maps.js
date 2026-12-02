@@ -77,8 +77,10 @@ window.renderGeoDiagram = function(diagId, mode, customMarkers) {
     </div>`;
   }
 
+  // 单图原卷配图（如 7/12班专属 b712_* 图库）：prep/quiz/ans 统一使用同一张清晰原图，避免重复存两份
+  const isSingleImg = /^b\d+_/.test(diagId);
   const suffix = (mode === 'quiz') ? 'quiz' : 'ans';
-  const src = `diagrams/${diagId}_${suffix}.png`;
+  const src = isSingleImg ? `diagrams/${diagId}.png` : `diagrams/${diagId}_${suffix}.png`;
   return `<div class="map-holder" onclick="zoomDiagramEl(this)" title="点击全屏放大查看">
     <img src="${src}" alt="${diagId}" onerror="window.geoImgFallback && window.geoImgFallback(this, '${src}')" />
     <span class="zoom-hint">🔍 点图全屏放大</span>

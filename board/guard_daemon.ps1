@@ -376,9 +376,59 @@ function Set-LastDiagSummary([string]$Text) {
     $script:LastDiagSummary = $Text
 }
 
+function Get-ConfiguredClasses($curCfg) {
+    $res = @()
+    if ($curCfg -and $curCfg.PSObject.Properties['classes'] -and $curCfg.classes) {
+        foreach ($c in @($curCfg.classes)) {
+            if ($c -and $c.PSObject.Properties['code'] -and ([string]$c.code).Trim()) {
+                $code = ([string]$c.code).Trim()
+                $short = if ($c.PSObject.Properties['short'] -and $c.short) { [string]$c.short } else { "${code}班" }
+                $name  = if ($c.PSObject.Properties['name'] -and $c.name) { [string]$c.name } else { "高三 ${short}" }
+                $bank  = if ($c.PSObject.Properties['bank_id'] -and $c.bank_id) { [string]$c.bank_id } else { "g3_geo_nat" }
+                $res += [PSCustomObject]@{
+                    code              = $code
+                    name              = $name
+                    short             = $short
+                    bank_id           = $bank
+                    tracker_enabled   = if ($c.PSObject.Properties['tracker_enabled']) { [bool]$c.tracker_enabled } else { $true }
+                    board_ctl_enabled = if ($c.PSObject.Properties['board_ctl_enabled']) { [bool]$c.board_ctl_enabled } else { $true }
+                }
+            }
+        }
+    }
+    if ($res.Count -eq 0 -and $curCfg -and $curCfg.PSObject.Properties['schedules'] -and $curCfg.schedules) {
+        foreach ($p in $curCfg.schedules.PSObject.Properties) {
+            $code = [string]$p.Name
+            $res += [PSCustomObject]@{
+                code = $code; name = "高三 ${code}班"; short = "${code}班"; bank_id = "g3_geo_nat"; tracker_enabled = $true; board_ctl_enabled = $true
+            }
+        }
+    }
+    if ($res.Count -eq 0) {
+        $res = @(
+            [PSCustomObject]@{ code = "10"; name = "高三 10班"; short = "10班"; bank_id = "g3_geo_nat"; tracker_enabled = $true; board_ctl_enabled = $true },
+            [PSCustomObject]@{ code = "11"; name = "高三 11班"; short = "11班"; bank_id = "g3_geo_nat"; tracker_enabled = $true; board_ctl_enabled = $true }
+        )
+    }
+    return ,$res
+}
+
+function Get-ValidClassCodes($curCfg) {
+    $list = Get-ConfiguredClasses $curCfg
+    return @($list | ForEach-Object { [string]$_.code })
+}
+
 function Get-RuntimeState {
     $st = Read-JsonSafe $StatePath
+    $cfgHint = Read-JsonSafe $CfgPath
+    $allCodes = Get-ValidClassCodes $cfgHint
     if (-not $st) {
+        $epMap = [PSCustomObject]@{}
+        $recMap = [PSCustomObject]@{}
+        foreach ($cc in $allCodes) {
+            $epMap  | Add-Member -NotePropertyName $cc -NotePropertyValue 1 -Force
+            $recMap | Add-Member -NotePropertyName $cc -NotePropertyValue @() -Force
+        }
         $st = [PSCustomObject]@{
             last_triggered_slot = ""
             last_triggered_ms   = [int64]0
@@ -389,18 +439,34 @@ function Get-RuntimeState {
             applied_remote_ts   = [int64]0
             current_ep          = 1
             board_open_ping_ms  = [int64]0
-            class_ep            = [PSCustomObject]@{ "10" = 1; "11" = 1 }
-            recent_old          = [PSCustomObject]@{ "10" = @(); "11" = @() }
+            class_ep            = $epMap
+            recent_old          = $recMap
             vcnt_map            = [PSCustomObject]@{}
             ui_prefs            = $null
         }
     } else {
         if (-not $st.PSObject.Properties['class_ep'] -or -not $st.class_ep) {
             $seedEp = if ([int]$st.current_ep -ge 1) { [int]$st.current_ep } else { 1 }
-            $st | Add-Member -NotePropertyName "class_ep" -NotePropertyValue ([PSCustomObject]@{ "10" = $seedEp; "11" = $seedEp }) -Force
+            $epMap = [PSCustomObject]@{}
+            foreach ($cc in $allCodes) { $epMap | Add-Member -NotePropertyName $cc -NotePropertyValue $seedEp -Force }
+            $st | Add-Member -NotePropertyName "class_ep" -NotePropertyValue $epMap -Force
+        } else {
+            foreach ($cc in $allCodes) {
+                if (-not $st.class_ep.PSObject.Properties[$cc]) {
+                    $st.class_ep | Add-Member -NotePropertyName $cc -NotePropertyValue 1 -Force
+                }
+            }
         }
         if (-not $st.PSObject.Properties['recent_old'] -or -not $st.recent_old) {
-            $st | Add-Member -NotePropertyName "recent_old" -NotePropertyValue ([PSCustomObject]@{ "10" = @(); "11" = @() }) -Force
+            $recMap = [PSCustomObject]@{}
+            foreach ($cc in $allCodes) { $recMap | Add-Member -NotePropertyName $cc -NotePropertyValue @() -Force }
+            $st | Add-Member -NotePropertyName "recent_old" -NotePropertyValue $recMap -Force
+        } else {
+            foreach ($cc in $allCodes) {
+                if (-not $st.recent_old.PSObject.Properties[$cc]) {
+                    $st.recent_old | Add-Member -NotePropertyName $cc -NotePropertyValue @() -Force
+                }
+            }
         }
         if (-not $st.PSObject.Properties['vcnt_map'] -or -not $st.vcnt_map) {
             $st | Add-Member -NotePropertyName "vcnt_map" -NotePropertyValue ([PSCustomObject]@{}) -Force
@@ -1050,9 +1116,14 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         Add-Type -AssemblyName System.Drawing
         [System.Windows.Forms.Application]::EnableVisualStyles()
 
+        $clsList = Get-ConfiguredClasses $curCfg
+        $validCodes = @($clsList | ForEach-Object { [string]$_.code })
+        $clsRows = [math]::Max(1, [int][math]::Ceiling($clsList.Count / 2.0))
+        $extraH  = ($clsRows - 1) * 58
+
         $form = New-Object System.Windows.Forms.Form
         $form.Text = "高三地理课前通关 · 无键盘纯触控部署向导"
-        $form.Size = New-Object System.Drawing.Size(620, 560)
+        $form.Size = New-Object System.Drawing.Size(620, (560 + $extraH))
         $form.StartPosition = "CenterScreen"
         $form.TopMost = $true
         $form.FormBorderStyle = "FixedDialog"
@@ -1066,7 +1137,7 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
 
         $stateObj = [PSCustomObject]@{
             Confirmed = $false
-            Cls       = if ($DefaultCls -in @("10","11")) { $DefaultCls } else { "10" }
+            Cls       = if ($DefaultCls -in $validCodes) { $DefaultCls } else { $validCodes[0] }
             Parity    = if ($curCfg.anchor_week_parity -eq "even") { "even" } else { "odd" }
             Offset    = [int]$curCfg.clock_offset_minutes
             Secret    = $PrefilledSecret
@@ -1080,44 +1151,52 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         $lblHead.Size = New-Object System.Drawing.Size(570, 34)
         $form.Controls.Add($lblHead)
 
-        # 1. Class buttons
+        # 1. Dynamic Class buttons (2 columns)
         $l1 = New-Object System.Windows.Forms.Label
         $l1.Text = "1. 请点选本教室绑定班级："
         $l1.Font = $fLab; $l1.Location = New-Object System.Drawing.Point(22, 64); $l1.Size = New-Object System.Drawing.Size(550, 24)
         $form.Controls.Add($l1)
 
-        $btnC10 = New-Object System.Windows.Forms.Button
-        $btnC10.Text = "📍 高三 10班"; $btnC10.Font = $fBtn; $btnC10.FlatStyle = "Flat"
-        $btnC10.Location = New-Object System.Drawing.Point(22, 92); $btnC10.Size = New-Object System.Drawing.Size(270, 52)
-        $btnC11 = New-Object System.Windows.Forms.Button
-        $btnC11.Text = "📍 高三 11班"; $btnC11.Font = $fBtn; $btnC11.FlatStyle = "Flat"
-        $btnC11.Location = New-Object System.Drawing.Point(310, 92); $btnC11.Size = New-Object System.Drawing.Size(270, 52)
-        $form.Controls.AddRange(@($btnC10, $btnC11))
+        $clsButtons = @()
+        for ($idx = 0; $idx -lt $clsList.Count; $idx++) {
+            $cItem = $clsList[$idx]
+            $rowIdx = [math]::Floor($idx / 2)
+            $colIdx = $idx % 2
+            $bx = if ($colIdx -eq 0) { 22 } else { 310 }
+            $by = 92 + ($rowIdx * 58)
+            $b = New-Object System.Windows.Forms.Button
+            $b.Text = "📍 $($cItem.name)"
+            $b.Tag  = [string]$cItem.code
+            $b.Font = $fBtn; $b.FlatStyle = "Flat"
+            $b.Location = New-Object System.Drawing.Point($bx, $by); $b.Size = New-Object System.Drawing.Size(270, 50)
+            $form.Controls.Add($b)
+            $clsButtons += $b
+        }
 
         # 2. Parity buttons
         $l2 = New-Object System.Windows.Forms.Label
         $l2.Text = "2. 请点选本周校历单双周（此后每周一自动翻转）："
-        $l2.Font = $fLab; $l2.Location = New-Object System.Drawing.Point(22, 160); $l2.Size = New-Object System.Drawing.Size(550, 24)
+        $l2.Font = $fLab; $l2.Location = New-Object System.Drawing.Point(22, (160 + $extraH)); $l2.Size = New-Object System.Drawing.Size(550, 24)
         $form.Controls.Add($l2)
 
         $btnOdd = New-Object System.Windows.Forms.Button
         $btnOdd.Text = "📅 本周是 单周"; $btnOdd.Font = $fBtn; $btnOdd.FlatStyle = "Flat"
-        $btnOdd.Location = New-Object System.Drawing.Point(22, 188); $btnOdd.Size = New-Object System.Drawing.Size(270, 52)
+        $btnOdd.Location = New-Object System.Drawing.Point(22, (188 + $extraH)); $btnOdd.Size = New-Object System.Drawing.Size(270, 52)
         $btnEven = New-Object System.Windows.Forms.Button
         $btnEven.Text = "📅 本周是 双周"; $btnEven.Font = $fBtn; $btnEven.FlatStyle = "Flat"
-        $btnEven.Location = New-Object System.Drawing.Point(310, 188); $btnEven.Size = New-Object System.Drawing.Size(270, 52)
+        $btnEven.Location = New-Object System.Drawing.Point(310, (188 + $extraH)); $btnEven.Size = New-Object System.Drawing.Size(270, 52)
         $form.Controls.AddRange(@($btnOdd, $btnEven))
 
         # 3. Clock offset stepper
         $l3 = New-Object System.Windows.Forms.Label
         $l3.Text = "3. 铃声校准（黑板比铃声快填负、慢填正）："
-        $l3.Font = $fLab; $l3.Location = New-Object System.Drawing.Point(22, 256); $l3.Size = New-Object System.Drawing.Size(550, 24)
+        $l3.Font = $fLab; $l3.Location = New-Object System.Drawing.Point(22, (256 + $extraH)); $l3.Size = New-Object System.Drawing.Size(550, 24)
         $form.Controls.Add($l3)
 
         $lblOffVal = New-Object System.Windows.Forms.Label
         $lblOffVal.Font = $fTitle; $lblOffVal.TextAlign = "MiddleCenter"
         $lblOffVal.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183)
-        $lblOffVal.Location = New-Object System.Drawing.Point(215, 286); $lblOffVal.Size = New-Object System.Drawing.Size(170, 48)
+        $lblOffVal.Location = New-Object System.Drawing.Point(215, (286 + $extraH)); $lblOffVal.Size = New-Object System.Drawing.Size(170, 48)
         $form.Controls.Add($lblOffVal)
 
         $mkStepBtn = {
@@ -1125,7 +1204,7 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
             $b = New-Object System.Windows.Forms.Button
             $b.Text = $txt; $b.Font = $fBtn; $b.FlatStyle = "Flat"
             $b.BackColor = [System.Drawing.Color]::FromArgb(25, 42, 74); $b.ForeColor = [System.Drawing.Color]::White
-            $b.Location = New-Object System.Drawing.Point($x, 286); $b.Size = New-Object System.Drawing.Size(86, 48)
+            $b.Location = New-Object System.Drawing.Point($x, (286 + $extraH)); $b.Size = New-Object System.Drawing.Size(86, 48)
             $b.Add_Click({
                 if ($isReset) { $stateObj.Offset = 0 } else { $stateObj.Offset += $delta }
                 $lblOffVal.Text = "$($stateObj.Offset) 分钟"
@@ -1140,26 +1219,26 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         # 4. Remote control secret status (auto-loaded from USB if present)
         $l4 = New-Object System.Windows.Forms.Label
         $l4.Text = "4. 手机远控防伪签名口令（插U盘含口令文件时自动填入，免手打）："
-        $l4.Font = $fLab; $l4.Location = New-Object System.Drawing.Point(22, 350); $l4.Size = New-Object System.Drawing.Size(560, 24)
+        $l4.Font = $fLab; $l4.Location = New-Object System.Drawing.Point(22, (350 + $extraH)); $l4.Size = New-Object System.Drawing.Size(560, 24)
         $form.Controls.Add($l4)
 
         $tbSec = New-Object System.Windows.Forms.TextBox
         $tbSec.Font = $fLab; $tbSec.UseSystemPasswordChar = $true
         $tbSec.BackColor = [System.Drawing.Color]::FromArgb(8, 16, 32); $tbSec.ForeColor = [System.Drawing.Color]::White
-        $tbSec.Location = New-Object System.Drawing.Point(22, 380); $tbSec.Size = New-Object System.Drawing.Size(410, 34)
+        $tbSec.Location = New-Object System.Drawing.Point(22, (380 + $extraH)); $tbSec.Size = New-Object System.Drawing.Size(410, 34)
         if ($PrefilledSecret) { $tbSec.Text = $PrefilledSecret }
         $form.Controls.Add($tbSec)
 
         $btnOsk = New-Object System.Windows.Forms.Button
         $btnOsk.Text = "⌨️ 屏幕键盘"; $btnOsk.Font = $fLab; $btnOsk.FlatStyle = "Flat"
         $btnOsk.BackColor = [System.Drawing.Color]::FromArgb(30, 58, 138); $btnOsk.ForeColor = [System.Drawing.Color]::White
-        $btnOsk.Location = New-Object System.Drawing.Point(442, 378); $btnOsk.Size = New-Object System.Drawing.Size(138, 36)
+        $btnOsk.Location = New-Object System.Drawing.Point(442, (378 + $extraH)); $btnOsk.Size = New-Object System.Drawing.Size(138, 36)
         $btnOsk.Add_Click({ Open-TouchKeyboard | Out-Null; $tbSec.Focus() })
         $form.Controls.Add($btnOsk)
 
         $lblSecTip = New-Object System.Windows.Forms.Label
         $lblSecTip.Font = New-Object System.Drawing.Font("Microsoft YaHei", 9.5)
-        $lblSecTip.Location = New-Object System.Drawing.Point(22, 418); $lblSecTip.Size = New-Object System.Drawing.Size(560, 22)
+        $lblSecTip.Location = New-Object System.Drawing.Point(22, (418 + $extraH)); $lblSecTip.Size = New-Object System.Drawing.Size(560, 22)
         if ($PrefilledSecret) {
             $lblSecTip.ForeColor = [System.Drawing.Color]::FromArgb(110, 231, 183)
             $lblSecTip.Text = "🟢 已自动读取 U 盘预置远控口令，直接点下方绿色按钮完成部署！"
@@ -1175,14 +1254,17 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         $syncStyles = {
             $cActive = [System.Drawing.Color]::FromArgb(37, 99, 235)
             $cIdle   = [System.Drawing.Color]::FromArgb(19, 32, 59)
-            $btnC10.BackColor  = if ($stateObj.Cls -eq "10") { $cActive } else { $cIdle }
-            $btnC11.BackColor  = if ($stateObj.Cls -eq "11") { $cActive } else { $cIdle }
+            foreach ($cb in $clsButtons) {
+                $cb.BackColor = if ([string]$cb.Tag -eq [string]$stateObj.Cls) { $cActive } else { $cIdle }
+            }
             $btnOdd.BackColor  = if ($stateObj.Parity -eq "odd") { $cActive } else { $cIdle }
             $btnEven.BackColor = if ($stateObj.Parity -eq "even") { $cActive } else { $cIdle }
             $lblOffVal.Text    = "$($stateObj.Offset) 分钟"
         }
-        $btnC10.Add_Click({ $stateObj.Cls = "10"; & $syncStyles })
-        $btnC11.Add_Click({ $stateObj.Cls = "11"; & $syncStyles })
+        foreach ($cb in $clsButtons) {
+            $codeCap = [string]$cb.Tag
+            $cb.Add_Click({ $stateObj.Cls = $codeCap; & $syncStyles }.GetNewClosure())
+        }
         $btnOdd.Add_Click({ $stateObj.Parity = "odd"; & $syncStyles })
         $btnEven.Add_Click({ $stateObj.Parity = "even"; & $syncStyles })
         & $syncStyles
@@ -1190,7 +1272,7 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         $btnOk = New-Object System.Windows.Forms.Button
         $btnOk.Text = "✅ 确认部署并启动零黑框静默值守"; $btnOk.Font = $fTitle; $btnOk.FlatStyle = "Flat"
         $btnOk.BackColor = [System.Drawing.Color]::FromArgb(16, 185, 129); $btnOk.ForeColor = [System.Drawing.Color]::FromArgb(5, 46, 22)
-        $btnOk.Location = New-Object System.Drawing.Point(22, 452); $btnOk.Size = New-Object System.Drawing.Size(558, 56)
+        $btnOk.Location = New-Object System.Drawing.Point(22, (452 + $extraH)); $btnOk.Size = New-Object System.Drawing.Size(558, 56)
         $btnOk.Add_Click({
             $stateObj.Secret = $tbSec.Text.Trim()
             $stateObj.Confirmed = $true
@@ -1236,8 +1318,10 @@ if ($Mode -eq "Install") {
         Write-Host "==========================================================" -ForegroundColor Cyan
         Write-Host "  青云实验中学 · 高三地理课前通关系统 一体机部署向导" -ForegroundColor Cyan
         Write-Host "==========================================================" -ForegroundColor Cyan
-        $inCls = Read-Host "1. 请输入本教室绑定班级（填 10 或 11，直接回车默认 [$cls]）"
-        if ($inCls -in @("10","11")) { $cfg.current_blackboard_class = $inCls; $cls = $inCls }
+        $validCliCodes = Get-ValidClassCodes $cfg
+        $codesHint = $validCliCodes -join " / "
+        $inCls = (Read-Host "1. 请输入本教室绑定班级（可选: $codesHint，直接回车默认 [$cls]）").Trim()
+        if ($inCls -in $validCliCodes) { $cfg.current_blackboard_class = $inCls; $cls = $inCls }
 
         $inParity = Read-Host "2. 本周在学校校历中是单周还是双周？（填 1=单周，2=双周，此后每周一自动翻转）"
         $today = Get-Date
@@ -1358,15 +1442,23 @@ Write-GuardDiagLog "STARTUP" "Daemon PID=$PID cls=${cls}班 elev=$initElev auto=
 
 function Get-CanonicalControlString($ctlObj) {
     $upd = if ($ctlObj -and $ctlObj.PSObject.Properties['updated_at'] -and $ctlObj.updated_at) { [int64]$ctlObj.updated_at } else { [int64]0 }
+    $sigVer = if ($ctlObj -and $ctlObj.PSObject.Properties['sig_ver'] -and $ctlObj.sig_ver) { [int]$ctlObj.sig_ver } else { 1 }
+    $keys = @("10", "11")
+    if ($sigVer -ge 2 -and $ctlObj -and $ctlObj.PSObject.Properties['classes'] -and $ctlObj.classes) {
+        [string[]]$kArr = @($ctlObj.classes.PSObject.Properties | ForEach-Object { [string]$_.Name })
+        [Array]::Sort($kArr, [System.StringComparer]::Ordinal)
+        $keys = $kArr
+    }
     $parts = @()
-    foreach ($k in @("10", "11")) {
+    foreach ($k in $keys) {
         $e = if ($ctlObj -and $ctlObj.PSObject.Properties['classes'] -and $ctlObj.classes -and $ctlObj.classes.PSObject.Properties[$k]) { $ctlObj.classes.$k } else { $null }
         $cts = if ($e -and $e.PSObject.Properties['cmd_ts'] -and $e.cmd_ts) { [int64]$e.cmd_ts } else { [int64]0 }
         $pms = if ($e -and $e.PSObject.Properties['pause_until_ms'] -and $e.pause_until_ms) { [int64]$e.pause_until_ms } else { [int64]0 }
         $plb = if ($e -and $e.PSObject.Properties['pause_label'] -and $e.pause_label) { [string]$e.pause_label } else { "" }
         $parts += "${k}:${cts}:${pms}:${plb}"
     }
-    return "v1|${upd}|$($parts[0])|$($parts[1])"
+    $prefix = if ($sigVer -ge 2) { "v2" } else { "v1" }
+    return "${prefix}|${upd}|" + ($parts -join "|")
 }
 
 function Get-HmacSha256Hex([string]$Secret, [string]$Message) {
@@ -1659,6 +1751,7 @@ function Handle-LocalApiPending {
                     anchorMonday     = [string]$cCfg.anchor_monday
                     anchorWeekParity = [string]$cCfg.anchor_week_parity
                     hasControlSecret = [bool]$hasCtlSec
+                    classes          = @(Get-ConfiguredClasses $cCfg)
                     ver              = (Get-LocalBuildVer)
                 } | ConvertTo-Json -Depth 6 -Compress)
             } elseif ($method -eq "POST" -and $reqPath -eq "/action") {
@@ -1723,7 +1816,8 @@ function Handle-LocalApiPending {
                 } elseif ($act.type -eq "sync_ep") {
                     if ($act.ep -and ([int]$act.ep -ge 1)) {
                         $epVal = [int]$act.ep
-                        $tCls = if ($act.clsCode -in @("10","11")) { [string]$act.clsCode } else { $cCls }
+                        $validCodesNow = Get-ValidClassCodes $cCfg
+                        $tCls = if ($act.clsCode -and ([string]$act.clsCode -in $validCodesNow)) { [string]$act.clsCode } else { $cCls }
                         $prevClsEp = Get-SavedClassEp $cSt $tCls
                         $cSt.class_ep | Add-Member -NotePropertyName $tCls -NotePropertyValue $epVal -Force
                         if ($tCls -eq $cCls) { $cSt.current_ep = $epVal }
@@ -1731,7 +1825,8 @@ function Handle-LocalApiPending {
                         if ($epVal -ne $prevClsEp) { $needHb = $true }
                     }
                 } elseif ($act.type -eq "sync_board_prefs") {
-                    if ($act.clsCode -in @("10","11") -and $null -ne $act.recent) {
+                    $validCodesNow = Get-ValidClassCodes $cCfg
+                    if ($act.clsCode -and ([string]$act.clsCode -in $validCodesNow) -and $null -ne $act.recent) {
                         $cSt.recent_old | Add-Member -NotePropertyName ([string]$act.clsCode) -NotePropertyValue @($act.recent) -Force
                     }
                     if ($act.vcntKey -and $null -ne $act.vcntVal) {
@@ -1746,7 +1841,8 @@ function Handle-LocalApiPending {
                     if ($act.PSObject.Properties['remoteControlSecret'] -and $null -ne $act.remoteControlSecret) {
                         $cCfg | Add-Member -NotePropertyName "remote_control_secret" -NotePropertyValue ([string]$act.remoteControlSecret).Trim() -Force
                     }
-                    if ($act.clsCode -in @("10","11") -and $act.clsCode -ne $cCfg.current_blackboard_class) {
+                    $validCodesNow = Get-ValidClassCodes $cCfg
+                    if ($act.clsCode -and ([string]$act.clsCode -in $validCodesNow) -and ([string]$act.clsCode -ne [string]$cCfg.current_blackboard_class)) {
                         $newCls = [string]$act.clsCode
                         $cCfg.current_blackboard_class = $newCls
                         $cSt.current_ep = Get-SavedClassEp $cSt $newCls

@@ -1,6 +1,6 @@
 {
-    "build_version":  "20261201.133721",
-    "published_at":  "2026-12-01 13:37:24",
+    "build_version":  "20261202.142255",
+    "published_at":  "2026-12-02 14:22:58",
     "episode_count":  28,
     "files":  [
                   {
@@ -10,18 +10,18 @@
                   },
                   {
                       "path":  "geo_bank_data.js",
-                      "size":  194284,
-                      "sha256":  "f45b566941b6839c47a69a6357ac1ffdc4cc583eadc8be28512b5846d4c17b49"
+                      "size":  195325,
+                      "sha256":  "7e6da6c56f40ebf1dbf41405be390db2da83aca4513d7bde3900b3dbd1f1a2e9"
                   },
                   {
                       "path":  "geo_maps.js",
-                      "size":  4261,
-                      "sha256":  "76b3f0cd5fc207841f47c94d8ef529466b00d14be5e67ab74ac954a4c4a813cf"
+                      "size":  4482,
+                      "sha256":  "13d28acb93349d9d1e1ac24dc3cd0fe04dc333e959073e441a9a2a908f787ee2"
                   },
                   {
                       "path":  "guard_daemon.ps1",
-                      "size":  98055,
-                      "sha256":  "826c505ffbfe86c1c01cf1a25566868d95598af32735ad6e3b12d7a52a052cc2"
+                      "size":  102815,
+                      "sha256":  "3f908aef946bdcc10e09323f82922cc9b983f398add39112e819a47c1b1bebab"
                   },
                   {
                       "path":  "guard_launcher.vbs",
@@ -30,13 +30,13 @@
                   },
                   {
                       "path":  "schedule_template.json",
-                      "size":  6989,
-                      "sha256":  "cb49fb8a4fd54a9f1751f35d0af1ec52bf4f40a64787f0c810853f081024d446"
+                      "size":  15246,
+                      "sha256":  "9fb7634b20d77b556136bfc1ac2514936afbc817d8fe15bf259173dd88e29c6b"
                   },
                   {
                       "path":  "sync_updater.ps1",
-                      "size":  13188,
-                      "sha256":  "696c53afa218766d71ddf9da3c6d9dd13bbd4d53f2cfd506c46db90b4ff7d30f"
+                      "size":  13391,
+                      "sha256":  "17d54c189349a103d209eec2461a1a6ad9c06cccd81b2721328dff16a8b87ece"
                   },
                   {
                       "path":  "一键停止自动弹窗.bat",
@@ -55,13 +55,163 @@
                   },
                   {
                       "path":  "地理课前通关大屏.html",
-                      "size":  99259,
-                      "sha256":  "b5d6013799c05cf9d2804ade4320a852da95768b1500a6f65e7dcc8b19f3a346"
+                      "size":  104684,
+                      "sha256":  "3fa330b9a39f6f6d516348cfa4fe956dc37ce514c715557e46aa690a870267b0"
                   },
                   {
                       "path":  "立即手动打开大屏.bat",
                       "size":  252,
                       "sha256":  "5361929e0e7816d5f131e78523f88afd0314ac26243c91ede550e1b614abcc14"
+                  },
+                  {
+                      "path":  "banks/g3_geo_7_12.js",
+                      "size":  100590,
+                      "sha256":  "0a182f86bff2a3b14b447bcbac59da1ed8748454c905737256b5570748887a6f"
+                  },
+                  {
+                      "path":  "diagrams/b712_01_seafloor.png",
+                      "size":  234716,
+                      "sha256":  "0939b37e344d0b296bfbf7dd2beea568ea23c6ba0fb0d00e26647a22b7edb1ab"
+                  },
+                  {
+                      "path":  "diagrams/b712_03_china_terrain.png",
+                      "size":  432656,
+                      "sha256":  "b51f25f7e44eb2d32791cf7c835b3b947a6a924d2895ee2a759f3555d78b1fb3"
+                  },
+                  {
+                      "path":  "diagrams/b712_05_china_4regions.png",
+                      "size":  230390,
+                      "sha256":  "52f68a915ec8e12e91d338db7ffcef9474e973bd5cddb72f4f58e60e932c96ea"
+                  },
+                  {
+                      "path":  "diagrams/b712_07_yellow_river_bend.png",
+                      "size":  231202,
+                      "sha256":  "601f883c4bac0282592c3aed717a2bcde084b3f86065460439ae5160ed7c8875"
+                  },
+                  {
+                      "path":  "diagrams/b712_09_radiation.png",
+                      "size":  93871,
+                      "sha256":  "b3f446699c04289a7e63e211be8daed5f728c286647f61f718cc23cdfd89d12a"
+                  },
+                  {
+                      "path":  "diagrams/b712_10_thermal_wind.png",
+                      "size":  214487,
+                      "sha256":  "cd497365d64d49e619ad5d31b9a0a69bfd6fa6a57f684a5b8ee1dd6c1d38e161"
+                  },
+                  {
+                      "path":  "diagrams/b712_11_fronts.png",
+                      "size":  148152,
+                      "sha256":  "1c30d0dddb028119a48cd002dae941bf2f8b2056572486ed08ffeca8972ca09d"
+                  },
+                  {
+                      "path":  "diagrams/b712_12_cyclone.png",
+                      "size":  124704,
+                      "sha256":  "3c0e2d628fe500ad37f9a4e902035dc1fc66a507aa51a61365849a2ab4636a24"
+                  },
+                  {
+                      "path":  "diagrams/b712_13_africa_climate.png",
+                      "size":  72418,
+                      "sha256":  "58882c2adf26f4f58da33ba154a76ed7139072a9c54507df08d5c5af8610a74b"
+                  },
+                  {
+                      "path":  "diagrams/b712_14_climograph.png",
+                      "size":  96098,
+                      "sha256":  "e4b602eb2fa53652150224c882d5a03b659ab207673fcb64979e95c6baf3926b"
+                  },
+                  {
+                      "path":  "diagrams/b712_15_pressure_polar.png",
+                      "size":  211845,
+                      "sha256":  "a70e292037eac0e3ffd93924304e28712204970e94e9d61451f879ee8ba01cfe"
+                  },
+                  {
+                      "path":  "diagrams/b712_16_monsoon_pressure.png",
+                      "size":  156392,
+                      "sha256":  "580b6375c15e470623bdebceb4db503b95d1c1d9f0ae1d927df507d763a564d3"
+                  },
+                  {
+                      "path":  "diagrams/b712_17_sea_salinity.png",
+                      "size":  116713,
+                      "sha256":  "3465092b3db113d08e4d362a383d54c2e72b598475913be8c5723cea760d93c1"
+                  },
+                  {
+                      "path":  "diagrams/b712_18_tide.png",
+                      "size":  230001,
+                      "sha256":  "69c62696bb4807ccd31d021db8a06fa9c738cee12ac312206f515e64ec84c6f3"
+                  },
+                  {
+                      "path":  "diagrams/b712_19_ocean_pattern.png",
+                      "size":  287786,
+                      "sha256":  "bce36b3f088c65c573b6c8f45e9948b7e0a5f5acca2877668bd7696b041de3e4"
+                  },
+                  {
+                      "path":  "diagrams/b712_20_ocean_world.png",
+                      "size":  415370,
+                      "sha256":  "2b4acd99b7561d27decd5d6c745e5526a82cf8319520632c809cd2ada29cc3c8"
+                  },
+                  {
+                      "path":  "diagrams/b712_21_walker_enso.png",
+                      "size":  320668,
+                      "sha256":  "c090bff4d63cf2d7f2427144ca32a94581f6c1ad2f816c9d2527ab30f8f66841"
+                  },
+                  {
+                      "path":  "diagrams/b712_22_aral_hydro.png",
+                      "size":  432799,
+                      "sha256":  "68b8af1ad43c605278519466e4b394faf692404a4b70edc6d41c7523428b699c"
+                  },
+                  {
+                      "path":  "diagrams/b712_23_water_cycle.png",
+                      "size":  454600,
+                      "sha256":  "afd4ceeb40dab8e93e98335952eb36e9d39f82edc7570e6df8610a8cee18a867"
+                  },
+                  {
+                      "path":  "diagrams/b712_25_africa_zones.png",
+                      "size":  180453,
+                      "sha256":  "44144fcabe54a68ab0ecb7c0d1c7f9874fb147fae5a901eade7d7ccd3d2982df"
+                  },
+                  {
+                      "path":  "diagrams/b712_26_tianshan_zones.png",
+                      "size":  271925,
+                      "sha256":  "9fca5f14bb753dac7f87eeb19179cf8421e4f4fcb3b788a3d0bef060929e308c"
+                  },
+                  {
+                      "path":  "diagrams/b712_27_rock_cycle.png",
+                      "size":  79914,
+                      "sha256":  "f6b1e687bb616e3161a8f4b9ab9e24994326848a4881f8d778c52ab1007e6a66"
+                  },
+                  {
+                      "path":  "diagrams/b712_28_geology_seq.png",
+                      "size":  255157,
+                      "sha256":  "0f0c71d956ea5c6ccaf6ebb28352daff756f668cead4392ad026bdfba3946041"
+                  },
+                  {
+                      "path":  "diagrams/b712_29_fold_plate.png",
+                      "size":  366333,
+                      "sha256":  "9ef7e951ac39a1e9e654caafae7d72f23e82858cb4d6ab27e14b8ee433cf9236"
+                  },
+                  {
+                      "path":  "diagrams/b712_30_alluvial_fan.png",
+                      "size":  231179,
+                      "sha256":  "a7be4336409f863097463a7f51a29d35fd938d989b0e38ee0276ffb6b3aa03ba"
+                  },
+                  {
+                      "path":  "diagrams/b712_31_meander_delta.png",
+                      "size":  190036,
+                      "sha256":  "c744045819090b55908ce4a40b55b2a75554684dd3dcf4ed014edb3efe97a761"
+                  },
+                  {
+                      "path":  "diagrams/b712_32_terrace_dune.png",
+                      "size":  271017,
+                      "sha256":  "f566a0cb4febd231b2b669d31da773affcac78a0acedcfeb65a75a6e406ff63a"
+                  },
+                  {
+                      "path":  "diagrams/b712_34_polar_light.png",
+                      "size":  102408,
+                      "sha256":  "365277d119cf6cf9be410d4652f8798bddfa553c0cc13fc49dc21822e336762b"
+                  },
+                  {
+                      "path":  "diagrams/b712_35_orbit_season.png",
+                      "size":  39994,
+                      "sha256":  "467ad7b7cf7e0f338c889dec8ba7064ebaf74568c45371d57e15d1b30b5359f3"
                   },
                   {
                       "path":  "diagrams/diag_alluvial_fan_ans.png",

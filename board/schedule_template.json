@@ -5,7 +5,49 @@
     "idle_required_seconds":  40,
     "anchor_monday":  "2026-11-16",
     "anchor_week_parity":  "odd",
-    "note":  "weekday: 1=周一...7=周日；week: all=每周, odd=单周(斜杠左), even=双周(斜杠右)；time为正式开始时间(自动提前5分钟空闲弹窗)",
+    "note":  "weekday: 1=周一...7=周日；week: all=每周, odd=单周(斜杠左), even=双周(斜杠右)；time为正式开始时间(自动提前空闲弹窗)",
+    "classes":  [
+                    {
+                        "code":  "10",
+                        "name":  "高三 10班",
+                        "short":  "10班",
+                        "subject":  "高三地理",
+                        "bank_id":  "g3_geo_nat",
+                        "tracker_enabled":  true,
+                        "board_ctl_enabled":  true,
+                        "focus_count":  6
+                    },
+                    {
+                        "code":  "11",
+                        "name":  "高三 11班",
+                        "short":  "11班",
+                        "subject":  "高三地理",
+                        "bank_id":  "g3_geo_nat",
+                        "tracker_enabled":  true,
+                        "board_ctl_enabled":  true,
+                        "focus_count":  8
+                    },
+                    {
+                        "code":  "7",
+                        "name":  "高三 7班",
+                        "short":  "7班",
+                        "subject":  "高三地理",
+                        "bank_id":  "g3_geo_7_12",
+                        "tracker_enabled":  false,
+                        "board_ctl_enabled":  true,
+                        "focus_count":  6
+                    },
+                    {
+                        "code":  "12",
+                        "name":  "高三 12班",
+                        "short":  "12班",
+                        "subject":  "高三地理",
+                        "bank_id":  "g3_geo_7_12",
+                        "tracker_enabled":  false,
+                        "board_ctl_enabled":  true,
+                        "focus_count":  6
+                    }
+                ],
     "schedules":  {
                       "10":  {
                                  "1":  [
@@ -122,6 +164,124 @@
                                                "time":  "19:35",
                                                "week":  "all",
                                                "label":  "周日晚自习二段"
+                                           }
+                                       ]
+                             },
+                      "7":  {
+                                "1":  [
+                                          {
+                                              "time":  "11:05",
+                                              "week":  "all",
+                                              "label":  "周一第4节"
+                                          }
+                                      ],
+                                "2":  [
+                                          {
+                                              "time":  "14:20",
+                                              "week":  "all",
+                                              "label":  "周二第6节"
+                                          }
+                                      ],
+                                "3":  [
+                                          {
+                                              "time":  "14:20",
+                                              "week":  "all",
+                                              "label":  "周三第6节"
+                                          },
+                                          {
+                                              "time":  "17:50",
+                                              "week":  "all",
+                                              "label":  "周三晚自习一段"
+                                          }
+                                      ],
+                                "4":  [
+                                          {
+                                              "time":  "12:30",
+                                              "week":  "odd",
+                                              "label":  "周四中自习(单周)"
+                                          },
+                                          {
+                                              "time":  "16:15",
+                                              "week":  "all",
+                                              "label":  "周四第8节"
+                                          }
+                                      ],
+                                "5":  [
+                                          {
+                                              "time":  "07:10",
+                                              "week":  "even",
+                                              "label":  "周五早自习(双周)"
+                                          },
+                                          {
+                                              "time":  "08:00",
+                                              "week":  "all",
+                                              "label":  "周五第1节"
+                                          }
+                                      ],
+                                "7":  [
+                                          {
+                                              "time":  "19:35",
+                                              "week":  "all",
+                                              "label":  "周日晚自习二段"
+                                          }
+                                      ]
+                            },
+                      "12":  {
+                                 "1":  [
+                                           {
+                                               "time":  "08:55",
+                                               "week":  "all",
+                                               "label":  "周一第2节"
+                                           }
+                                       ],
+                                 "2":  [
+                                           {
+                                               "time":  "10:05",
+                                               "week":  "all",
+                                               "label":  "周二第3节"
+                                           }
+                                       ],
+                                 "3":  [
+                                           {
+                                               "time":  "16:15",
+                                               "week":  "all",
+                                               "label":  "周三第8节"
+                                           },
+                                           {
+                                               "time":  "19:35",
+                                               "week":  "all",
+                                               "label":  "周三晚自习二段"
+                                           }
+                                       ],
+                                 "4":  [
+                                           {
+                                               "time":  "12:30",
+                                               "week":  "even",
+                                               "label":  "周四中自习(双周)"
+                                           },
+                                           {
+                                               "time":  "13:25",
+                                               "week":  "all",
+                                               "label":  "周四第5节"
+                                           }
+                                       ],
+                                 "5":  [
+                                           {
+                                               "time":  "07:10",
+                                               "week":  "odd",
+                                               "label":  "周五早自习(单周)"
+                                           },
+                                           {
+                                               "time":  "11:05",
+                                               "week":  "all",
+                                               "label":  "周五第4节"
+                                           }
+                                       ],
+                                 "7":  [
+                                           {
+                                               "time":  "17:50",
+                                               "week":  "all",
+                                               "label":  "周日晚自习一段"
                                            }
                                        ]
                              }

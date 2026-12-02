@@ -1,7 +1,7 @@
-window.GEO_DEFAULT_BANK = {
+window.GEO_DEFAULT_BANK = /*BANK_JSON_START*/{
   "project_name": "高三地理课前通关系统 v3.0（无纬度真轮廓·三屏全图成网版）",
   "version": "6.0",
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-02",
   "mode": "课前图文准备 + 单屏聚焦闭卷（先旧点多变体局部靶点快答90s → 后新点全默210s） + 防抄停笔锁屏 + 高清标答",
   "items": [
     {
@@ -4226,5 +4226,49 @@ window.GEO_DEFAULT_BANK = {
       ]
     }
   ],
-  "build_version": "20261201.133721"
-};
+  "build_version": "20261202.142255"
+}/*BANK_JSON_END*/;
+window.GEO_BANKS = window.GEO_BANKS || {};
+window.GEO_BANKS["g3_geo_nat"] = window.GEO_DEFAULT_BANK;
+window.GEO_CLASS_META = [
+  {
+    "code": "10",
+    "name": "高三 10班",
+    "short": "10班",
+    "subject": "高三地理",
+    "bank_id": "g3_geo_nat",
+    "tracker_enabled": true,
+    "board_ctl_enabled": true,
+    "focus_count": 6
+  },
+  {
+    "code": "11",
+    "name": "高三 11班",
+    "short": "11班",
+    "subject": "高三地理",
+    "bank_id": "g3_geo_nat",
+    "tracker_enabled": true,
+    "board_ctl_enabled": true,
+    "focus_count": 8
+  },
+  {
+    "code": "7",
+    "name": "高三 7班",
+    "short": "7班",
+    "subject": "高三地理",
+    "bank_id": "g3_geo_7_12",
+    "tracker_enabled": false,
+    "board_ctl_enabled": true,
+    "focus_count": 6
+  },
+  {
+    "code": "12",
+    "name": "高三 12班",
+    "short": "12班",
+    "subject": "高三地理",
+    "bank_id": "g3_geo_7_12",
+    "tracker_enabled": false,
+    "board_ctl_enabled": true,
+    "focus_count": 6
+  }
+];

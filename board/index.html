@@ -361,10 +361,7 @@
 <header class="topbar">
   <div class="brand">
     <div class="class-locked-badge" id="cls-locked-badge" style="display:none;">🏫 高三 10班</div>
-    <div class="class-switch" id="cls-switch-wrap">
-      <button class="class-btn active" id="btn-c10" onclick="confirmBindClass('10班')">锁定 10班</button>
-      <button class="class-btn" id="btn-c11" onclick="confirmBindClass('11班')">锁定 11班</button>
-    </div>
+    <div class="class-switch" id="cls-switch-wrap"></div>
     <div class="ep-nav">
       <button class="nav-btn" onclick="stepEp(-1)">◀ 上期</button>
       <select class="ep-select" id="ep-select" onchange="selectEp(this.value)"></select>
@@ -399,10 +396,7 @@
   <div class="modal-box" style="max-width:480px;text-align:center;padding:28px 24px;">
     <h2 style="font-size:23px;color:var(--gold);margin-bottom:10px;">🏫 请确认本教室所属班级</h2>
     <p style="font-size:15px;color:#CBD5E1;line-height:1.6;margin-bottom:20px;">确认后顶栏将自动隐藏其他班级，防止课堂误触串班（日后如需更换教室，可在右上角「⚙️设置」底部改绑）。</p>
-    <div style="display:flex;gap:16px;justify-content:center;">
-      <button class="act-btn btn-primary" style="font-size:18px;padding:0 26px;height:52px;" onclick="confirmBindClass('10班')">📍 锁定为 高三 10班</button>
-      <button class="act-btn btn-sky" style="font-size:18px;padding:0 26px;height:52px;" onclick="confirmBindClass('11班')">📍 锁定为 高三 11班</button>
-    </div>
+    <div id="first-cls-btns" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;justify-content:center;"></div>
   </div>
 </div>
 
@@ -474,10 +468,7 @@
     </div>
     <div class="form-row" style="display:flex;align-items:center;justify-content:space-between;background:#09101F;padding:8px 12px;border-radius:8px;border:1px dashed var(--border);">
       <span style="font-size:13px;color:var(--muted);">🏫 本机绑定班级（更换教室时可改绑，顶栏已自动隐藏其他班级）：</span>
-      <select id="bind-cls-select" class="form-input" style="width:auto;padding:4px 10px;font-weight:800;color:var(--gold);">
-        <option value="10班">高三 10班</option>
-        <option value="11班">高三 11班</option>
-      </select>
+      <select id="bind-cls-select" class="form-input" style="width:auto;padding:4px 10px;font-weight:800;color:var(--gold);"></select>
     </div>
     <div class="form-row" style="background:#09101F;padding:8px 12px;border-radius:8px;border:1px dashed var(--border);">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
@@ -523,6 +514,9 @@
 
 <script src="geo_maps.js"></script>
 <script src="geo_bank_data.js"></script>
+<!-- [AUTO_SYNC_BANKS_START] -->
+<script src="banks/g3_geo_7_12.js"></script>
+<!-- [AUTO_SYNC_BANKS_END] -->
 <script id="app-logic">
 const params = new URLSearchParams(location.search);
 function verToNum(v) {
@@ -530,7 +524,11 @@ function verToNum(v) {
   if (digits.length >= 8) return Number(digits.padEnd(14, '0').slice(0, 14));
   return Number(digits || 0);
 }
-const DISK_BANK_VER = String(window.GEO_DEFAULT_BANK.build_version || window.GEO_DEFAULT_BANK.updated_at || window.GEO_DEFAULT_BANK.version || '20261117');
+window.GEO_BANKS = window.GEO_BANKS || {};
+if (window.GEO_DEFAULT_BANK && !window.GEO_BANKS.g3_geo_nat) {
+  window.GEO_BANKS.g3_geo_nat = window.GEO_DEFAULT_BANK;
+}
+const DISK_BANK_VER = String((window.GEO_DEFAULT_BANK && (window.GEO_DEFAULT_BANK.build_version || window.GEO_DEFAULT_BANK.updated_at || window.GEO_DEFAULT_BANK.version)) || '20261117');
 window.GEO_RUNTIME_VER = localStorage.getItem('geo_bank_build_ver') || DISK_BANK_VER;
 
 function escapeHtml(s) {
@@ -555,23 +553,83 @@ function mergeOfficialAndCustomBank(officialItems, prevItems) {
   return [...official, ...customs];
 }
 
-function loadInitialBank() {
-  const cachedVer = localStorage.getItem('geo_bank_build_ver') || '';
-  const cachedObj = JSON.parse(localStorage.getItem('geo_bank_v6') || 'null');
-  // 当本地 geo_bank_data.js 版本比缓存更新时，自动升级内置题库，同时保留老师临时插播的 CUSTOM 考点且绝不改变官方期号
-  if (!cachedObj || !Array.isArray(cachedObj.items) || (verToNum(DISK_BANK_VER) > verToNum(cachedVer) && cachedObj.source !== 'manual_json')) {
-    const merged = mergeOfficialAndCustomBank(window.GEO_DEFAULT_BANK.items, cachedObj && cachedObj.items);
-    localStorage.setItem('geo_bank_build_ver', DISK_BANK_VER);
-    localStorage.setItem('geo_bank_v6', JSON.stringify({items: merged, source: 'auto'}));
-    window.GEO_RUNTIME_VER = DISK_BANK_VER;
+// [AUTO_SYNC_CLASS_META_START]
+const DEFAULT_CLASS_META = [
+  { code: "10", name: "高三 10班", short: "10班", bank_id: "g3_geo_nat" },
+  { code: "11", name: "高三 11班", short: "11班", bank_id: "g3_geo_nat" },
+  { code: "7", name: "高三 7班", short: "7班", bank_id: "g3_geo_7_12" },
+  { code: "12", name: "高三 12班", short: "12班", bank_id: "g3_geo_7_12" }
+];
+// [AUTO_SYNC_CLASS_META_END]
+
+let activeClassMeta = (Array.isArray(window.GEO_CLASS_META) && window.GEO_CLASS_META.length)
+  ? window.GEO_CLASS_META.map(x => ({ ...x }))
+  : DEFAULT_CLASS_META.map(x => ({ ...x }));
+
+function getClassMetaList() {
+  return (Array.isArray(activeClassMeta) && activeClassMeta.length) ? activeClassMeta : DEFAULT_CLASS_META;
+}
+function findClassMeta(raw) {
+  const s = String(raw || '').trim();
+  const num = s.replace(/班$/, '');
+  const list = getClassMetaList();
+  return list.find(c => String(c.code) === num || String(c.short) === s || String(c.name) === s) || list[0];
+}
+function normalizeClassShort(raw) {
+  const m = findClassMeta(raw);
+  return m ? (m.short || (m.code + '班')) : '10班';
+}
+function getBankIdForClass(clsShort) {
+  const m = findClassMeta(clsShort);
+  return (m && m.bank_id) ? String(m.bank_id) : 'g3_geo_nat';
+}
+function getDiskBankObj(bankId) {
+  const id = String(bankId || 'g3_geo_nat');
+  if (window.GEO_BANKS && window.GEO_BANKS[id] && Array.isArray(window.GEO_BANKS[id].items)) {
+    return window.GEO_BANKS[id];
+  }
+  return window.GEO_DEFAULT_BANK || { items: [] };
+}
+function bankCacheKey(bankId) { return `geo_bank_v7_${String(bankId || 'g3_geo_nat')}`; }
+function bankVerKey(bankId) { return `geo_bank_ver_v7_${String(bankId || 'g3_geo_nat')}`; }
+
+function loadBankForId(bankId) {
+  const id = String(bankId || 'g3_geo_nat');
+  const diskObj = getDiskBankObj(id);
+  const diskVer = String(diskObj.build_version || DISK_BANK_VER);
+  let cachedVer = localStorage.getItem(bankVerKey(id)) || '';
+  let cachedObj = JSON.parse(localStorage.getItem(bankCacheKey(id)) || 'null');
+  // 兼容旧 10/11班 缓存迁移（保留老师之前临时插播的 CUSTOM 题）
+  if (!cachedObj && id === 'g3_geo_nat') {
+    const legacy = JSON.parse(localStorage.getItem('geo_bank_v6') || 'null');
+    if (legacy && Array.isArray(legacy.items)) {
+      cachedObj = legacy;
+      cachedVer = localStorage.getItem('geo_bank_build_ver') || '';
+    }
+  }
+  if (!cachedObj || !Array.isArray(cachedObj.items) || (verToNum(diskVer) > verToNum(cachedVer) && cachedObj.source !== 'manual_json')) {
+    const merged = mergeOfficialAndCustomBank(diskObj.items, cachedObj && cachedObj.items);
+    localStorage.setItem(bankVerKey(id), diskVer);
+    localStorage.setItem(bankCacheKey(id), JSON.stringify({ items: merged, source: 'auto' }));
+    if (id === 'g3_geo_nat') {
+      localStorage.setItem('geo_bank_build_ver', diskVer);
+    }
+    window.GEO_RUNTIME_VER = diskVer;
     return merged;
   }
+  window.GEO_RUNTIME_VER = cachedVer || diskVer;
   return cachedObj.items;
 }
-let bank = loadInitialBank();
+
+const initClsShort = params.has('class')
+  ? normalizeClassShort(params.get('class'))
+  : normalizeClassShort(localStorage.getItem('geo_cls_v5') || '10班');
+let activeBankId = getBankIdForClass(initClsShort);
+let bank = loadBankForId(activeBankId);
 const hasSavedLocalProg = localStorage.getItem('geo_prog_v5') !== null;
 const hasSavedLocalPrefs = localStorage.getItem('geo_fscale_v6') !== null || localStorage.getItem('geo_old_sec_v6') !== null;
-let progress = JSON.parse(localStorage.getItem('geo_prog_v5') || '{"10班":0,"11班":0}');
+let progress = JSON.parse(localStorage.getItem('geo_prog_v5') || '{}');
+getClassMetaList().forEach(c => { if (typeof progress[c.short] !== 'number') progress[c.short] = 0; });
 let clockOffsetMin = params.has('offset') ? parseInt(params.get('offset'), 10) : parseInt(localStorage.getItem('geo_offset_v5') || '0', 10);
 if (params.has('offset') && !isNaN(clockOffsetMin)) localStorage.setItem('geo_offset_v5', String(clockOffsetMin));
 let oldQuizSec = parseInt(localStorage.getItem('geo_old_sec_v6') || '90', 10);
@@ -581,7 +639,7 @@ let autoFlow = localStorage.getItem('geo_autoflow_v6') !== '0';
 let fontScale = parseFloat(localStorage.getItem('geo_fscale_v6') || '1.0');
 
 // [AUTO_SYNC_SCHEDULES_START]
-// 内置10班/11班完整单双周课表（由发布脚本自动从 schedule_config.json 同步；优先采用守护进程 /status 返回的实时课表）
+// 内置全班完整单双周课表（由发布脚本自动从 schedule_config.json 同步；优先采用守护进程 /status 返回的实时课表）
 const CLASS_SCHEDULES = {
   "10班": {
     1: [{ time: "11:05", week: "all" }],
@@ -598,6 +656,22 @@ const CLASS_SCHEDULES = {
     4: [{ time: "12:30", week: "even" }, { time: "16:15", week: "all" }],
     5: [{ time: "07:10", week: "odd" }, { time: "08:00", week: "all" }],
     7: [{ time: "19:35", week: "all" }]
+  },
+  "7班": {
+    1: [{ time: "11:05", week: "all" }],
+    2: [{ time: "14:20", week: "all" }],
+    3: [{ time: "14:20", week: "all" }, { time: "17:50", week: "all" }],
+    4: [{ time: "12:30", week: "odd" }, { time: "16:15", week: "all" }],
+    5: [{ time: "07:10", week: "even" }, { time: "08:00", week: "all" }],
+    7: [{ time: "19:35", week: "all" }]
+  },
+  "12班": {
+    1: [{ time: "08:55", week: "all" }],
+    2: [{ time: "10:05", week: "all" }],
+    3: [{ time: "16:15", week: "all" }, { time: "19:35", week: "all" }],
+    4: [{ time: "12:30", week: "even" }, { time: "13:25", week: "all" }],
+    5: [{ time: "07:10", week: "odd" }, { time: "11:05", week: "all" }],
+    7: [{ time: "17:50", week: "all" }]
   }
 };
 const DEFAULT_ANCHOR_MONDAY = "2026-11-16";
@@ -670,14 +744,14 @@ function toggleAutoFlow() {
 let rawStage = params.get('stage') || 'prep';
 let isClsLocked = params.has('class') || params.get('locked') === '1' || localStorage.getItem('geo_cls_locked_v7') === '1';
 if (params.has('class')) {
-  const urlCls = params.get('class') === '11' || params.get('class') === '11班' ? '11班' : '10班';
+  const urlCls = normalizeClassShort(params.get('class'));
   localStorage.setItem('geo_cls_v5', urlCls);
   localStorage.setItem('geo_cls_locked_v7', '1');
 }
 let dndState = JSON.parse(localStorage.getItem('geo_dnd_v7') || '{"pauseUntilMs":0,"pauseLabel":""}');
 
 let state = {
-  cls: params.has('class') ? ((params.get('class') === '11' || params.get('class') === '11班') ? '11班' : '10班') : (localStorage.getItem('geo_cls_v5') || '10班'),
+  cls: initClsShort,
   epIdx: 0,
   stage: rawStage === 'quiz' ? 'quiz_old' : rawStage,
   oldIdx: params.get('old') ? Math.max(0, parseInt(params.get('old'), 10) - 1) : null,
@@ -689,9 +763,43 @@ let state = {
   secLeft: 300,
   paused: false
 };
-state.epIdx = params.get('ep') ? Math.max(0, Math.min(bank.length - 1, parseInt(params.get('ep'), 10) - 1)) : (progress[state.cls] || 0);
+state.epIdx = params.get('ep') ? Math.max(0, Math.min(bank.length - 1, parseInt(params.get('ep'), 10) - 1)) : Math.max(0, Math.min(bank.length - 1, progress[state.cls] || 0));
 if (state.epIdx === 0 && state.stage === 'quiz_old') state.stage = 'quiz_new';
 if (state.epIdx === 0 && state.ansView === 'old') state.ansView = 'new';
+
+function renderClassSelectorsUI() {
+  const list = getClassMetaList();
+  const swWrap = document.getElementById('cls-switch-wrap');
+  if (swWrap) {
+    swWrap.innerHTML = list.map(c =>
+      `<button class="class-btn ${state.cls === c.short ? 'active' : ''}" data-cls="${escapeHtml(c.short)}" onclick="confirmBindClass('${escapeHtml(c.short)}')">锁定 ${escapeHtml(c.short)}</button>`
+    ).join('');
+  }
+  const firstBtns = document.getElementById('first-cls-btns');
+  if (firstBtns) {
+    firstBtns.innerHTML = list.map((c, idx) => {
+      const clsStyle = (idx % 2 === 0) ? 'btn-primary' : 'btn-sky';
+      return `<button class="act-btn ${clsStyle}" style="font-size:17px;padding:0 18px;height:52px;justify-content:center;" onclick="confirmBindClass('${escapeHtml(c.short)}')">📍 锁定为 ${escapeHtml(c.name)}</button>`;
+    }).join('');
+  }
+  const bSel = document.getElementById('bind-cls-select');
+  if (bSel) {
+    bSel.innerHTML = list.map(c =>
+      `<option value="${escapeHtml(c.short)}">${escapeHtml(c.name)}</option>`
+    ).join('');
+    bSel.value = state.cls;
+  }
+}
+
+function ensureActiveBankForClass(clsShort) {
+  const wantedBankId = getBankIdForClass(clsShort);
+  if (wantedBankId !== activeBankId) {
+    activeBankId = wantedBankId;
+    bank = loadBankForId(activeBankId);
+    state.epIdx = Math.max(0, Math.min(bank.length - 1, progress[clsShort] || 0));
+    state.oldIdx = null;
+  }
+}
 
 async function callLocalDaemon(ep, bodyObj) {
   try {
@@ -710,19 +818,19 @@ async function callLocalDaemon(ep, bodyObj) {
 }
 
 function syncTopClassAndDndUI() {
+  renderClassSelectorsUI();
   const badge = document.getElementById('cls-locked-badge');
   const swWrap = document.getElementById('cls-switch-wrap');
   const firstModal = document.getElementById('first-cls-modal');
+  const curMeta = findClassMeta(state.cls);
+  const displayName = (curMeta && curMeta.name) ? curMeta.name : `高三 ${state.cls}`;
   if (isClsLocked) {
-    if (badge) { badge.style.display = 'inline-flex'; badge.textContent = `🏫 高三 ${state.cls}`; }
+    if (badge) { badge.style.display = 'inline-flex'; badge.textContent = `🏫 ${displayName}`; }
     if (swWrap) swWrap.style.display = 'none';
     if (firstModal) firstModal.style.display = 'none';
   } else {
     if (badge) badge.style.display = 'none';
     if (swWrap) swWrap.style.display = 'flex';
-    const b10 = document.getElementById('btn-c10'), b11 = document.getElementById('btn-c11');
-    if (b10) b10.classList.toggle('active', state.cls === '10班');
-    if (b11) b11.classList.toggle('active', state.cls === '11班');
   }
 
   const isPaused = (dndState.pauseUntilMs || 0) > Date.now();
@@ -745,10 +853,19 @@ function syncTopClassAndDndUI() {
 async function pollLocalDaemonStatus(isInit) {
   const res = await callLocalDaemon('/status');
   if (res && res.ok) {
-    if (res.cls && (!params.has('class'))) {
-      state.cls = res.cls;
-      localStorage.setItem('geo_cls_v5', res.cls);
+    if (Array.isArray(res.classes) && res.classes.length) {
+      activeClassMeta = res.classes.map(c => ({
+        code: String(c.code),
+        name: String(c.name || ('高三 ' + c.code + '班')),
+        short: String(c.short || (c.code + '班')),
+        bank_id: String(c.bank_id || 'g3_geo_nat')
+      }));
     }
+    if (res.cls && (!params.has('class'))) {
+      state.cls = normalizeClassShort(res.cls);
+      localStorage.setItem('geo_cls_v5', state.cls);
+    }
+    ensureActiveBankForClass(state.cls);
     if (Array.isArray(res.todaySlots)) daemonScheduleMeta.todaySlots = res.todaySlots;
     if (typeof res.nextSlotTime === 'string') daemonScheduleMeta.nextSlotTime = res.nextSlotTime;
     if (res.anchorMonday) daemonScheduleMeta.anchorMonday = String(res.anchorMonday);
@@ -762,11 +879,11 @@ async function pollLocalDaemonStatus(isInit) {
         : '⚠️ 未配置（ntfy匿名指令已默认拒收）';
     }
     if (isInit) {
-      if (res.recentOld) {
-        for (const cNum of ['10', '11']) {
+      if (res.recentOld && typeof res.recentOld === 'object') {
+        for (const [cNum, arr] of Object.entries(res.recentOld)) {
           const rKey = `geo_recent_old_v6_${cNum}班`;
-          if (!localStorage.getItem(rKey) && Array.isArray(res.recentOld[cNum])) {
-            localStorage.setItem(rKey, JSON.stringify(res.recentOld[cNum]));
+          if (!localStorage.getItem(rKey) && Array.isArray(arr)) {
+            localStorage.setItem(rKey, JSON.stringify(arr));
           }
         }
       }
@@ -782,10 +899,14 @@ async function pollLocalDaemonStatus(isInit) {
         if (res.uiPrefs.oldQuizSec) { oldQuizSec = Number(res.uiPrefs.oldQuizSec); localStorage.setItem('geo_old_sec_v6', String(oldQuizSec)); }
         if (res.uiPrefs.newQuizSec) { newQuizSec = Number(res.uiPrefs.newQuizSec); localStorage.setItem('geo_new_sec_v6', String(newQuizSec)); }
       }
-      if (res.classEp) {
+      if (res.classEp && typeof res.classEp === 'object') {
         if (!hasSavedLocalProg) {
-          if (res.classEp['10']) progress['10班'] = Math.max(0, Math.min(bank.length - 1, Number(res.classEp['10']) - 1));
-          if (res.classEp['11']) progress['11班'] = Math.max(0, Math.min(bank.length - 1, Number(res.classEp['11']) - 1));
+          for (const [cNum, epV] of Object.entries(res.classEp)) {
+            const cShort = `${cNum}班`;
+            const bObj = getDiskBankObj(getBankIdForClass(cShort));
+            const maxLen = Math.max(1, (bObj.items && bObj.items.length) || bank.length);
+            if (epV) progress[cShort] = Math.max(0, Math.min(maxLen - 1, Number(epV) - 1));
+          }
           localStorage.setItem('geo_prog_v5', JSON.stringify(progress));
         }
       }
@@ -1339,12 +1460,15 @@ function confirmBindClass(c) {
   showSyncToast(`✅ 已锁定本黑板为【高三 ${c}】，其他班级已自动隐藏！`);
 }
 function switchClass(c) {
-  state.cls = c; localStorage.setItem('geo_cls_v5', c);
-  state.epIdx = progress[c] || 0; state.oldIdx = null; state.stage = 'prep';
+  const norm = normalizeClassShort(c);
+  state.cls = norm; localStorage.setItem('geo_cls_v5', norm);
+  ensureActiveBankForClass(norm);
+  state.epIdx = Math.max(0, Math.min(bank.length - 1, progress[norm] || 0));
+  state.oldIdx = null; state.stage = 'prep';
   daemonScheduleMeta.todaySlots = null; daemonScheduleMeta.nextSlotTime = '';
   sanitizeStageForCurrentEp();
   resolvePrepTargetBell(); renderAll();
-  callLocalDaemon('/action', { type: 'sync_ep', clsCode: c.replace('班', ''), ep: state.epIdx + 1 });
+  callLocalDaemon('/action', { type: 'sync_ep', clsCode: norm.replace('班', ''), ep: state.epIdx + 1 });
 }
 function stepEp(d) {
   state.epIdx = Math.max(0, Math.min(bank.length - 1, state.epIdx + d));
@@ -1557,7 +1681,7 @@ async function saveSettings() {
       review_variants: [{ prompt: nq, answer: na }]
     });
     state.epIdx = bank.length - 1;
-    localStorage.setItem('geo_bank_v6', JSON.stringify({ items: bank, source: 'auto' }));
+    localStorage.setItem(bankCacheKey(activeBankId), JSON.stringify({ items: bank, source: 'auto' }));
     document.getElementById('new-mod').value = '';
     document.getElementById('new-prep').value = '';
     document.getElementById('new-quiz').value = '';
@@ -1569,18 +1693,21 @@ async function saveSettings() {
   renderAll();
 }
 function resetDefaultBank() {
-  localStorage.removeItem('geo_bank_v6');
-  localStorage.setItem('geo_bank_build_ver', DISK_BANK_VER);
-  window.GEO_RUNTIME_VER = DISK_BANK_VER;
-  bank = window.GEO_DEFAULT_BANK.items.map(x => ({...x}));
+  localStorage.removeItem(bankCacheKey(activeBankId));
+  if (activeBankId === 'g3_geo_nat') localStorage.removeItem('geo_bank_v6');
+  const diskObj = getDiskBankObj(activeBankId);
+  const diskVer = String(diskObj.build_version || DISK_BANK_VER);
+  localStorage.setItem(bankVerKey(activeBankId), diskVer);
+  window.GEO_RUNTIME_VER = diskVer;
+  bank = (diskObj.items || []).map(x => ({...x}));
   state.epIdx = Math.min(state.epIdx, bank.length - 1); state.oldIdx = null;
   closeSettings(); renderAll();
-  showSyncToast(`✅ 已恢复本地内置题库（共 ${bank.length} 期）`);
+  showSyncToast(`✅ 已恢复本班内置题库（${activeBankId} · 共 ${bank.length} 期）`);
 }
 function importBankJSON(ev) {
   const f = ev.target.files[0]; if (!f) return;
   const rd = new FileReader();
-  rd.onload = e => { try { const obj = JSON.parse(e.target.result); if (Array.isArray(obj.items) && obj.items.length) { bank = obj.items; localStorage.setItem('geo_bank_v6', JSON.stringify({items: bank, source: 'manual_json'})); state.epIdx = 0; alert(`成功导入 ${bank.length} 期题库！`); closeSettings(); renderAll(); } } catch(err) { alert('JSON格式有误'); } };
+  rd.onload = e => { try { const obj = JSON.parse(e.target.result); if (Array.isArray(obj.items) && obj.items.length) { bank = obj.items; localStorage.setItem(bankCacheKey(activeBankId), JSON.stringify({items: bank, source: 'manual_json'})); state.epIdx = 0; alert(`成功导入 ${bank.length} 期题库！`); closeSettings(); renderAll(); } } catch(err) { alert('JSON格式有误'); } };
   rd.readAsText(f, 'utf-8');
 }
 
@@ -1641,22 +1768,30 @@ async function syncCloudBankNow(manual) {
     }
     const manifest = JSON.parse(mTxt);
     const remoteVer = String(manifest.build_version || '');
-    const curVer = String(localStorage.getItem('geo_bank_build_ver') || DISK_BANK_VER);
+    const curVer = String(localStorage.getItem(bankVerKey(activeBankId)) || DISK_BANK_VER);
     const isNewer = remoteVer && verToNum(remoteVer) > verToNum(curVer);
     if (!manual && !isNewer) return;
 
-    const jsTxt = await fetchTextWithFallback(bases.map(b => `${b}geo_bank_data.js?t=${ts}`), 7000);
+    const remoteRel = (activeBankId === 'g3_geo_nat') ? 'geo_bank_data.js' : `banks/${activeBankId}.js`;
+    const jsTxt = await fetchTextWithFallback(bases.map(b => `${b}${remoteRel}?t=${ts}`), 7000);
     if (!jsTxt) { if (manual) showSyncToast('⚠️ 题库下载超时，请重试', true); return; }
-    const jsonPart = jsTxt.replace(/^\s*window\.GEO_DEFAULT_BANK\s*=\s*/, '').replace(/;\s*$/, '');
-    const remoteBankObj = JSON.parse(jsonPart);
-    if (!Array.isArray(remoteBankObj.items) || !remoteBankObj.items.length) return;
+    let remoteBankObj = null;
+    const mMarked = jsTxt.match(/\/\*BANK_JSON_START\*\/([\s\S]*?)\/\*BANK_JSON_END\*\//);
+    if (mMarked) {
+      remoteBankObj = JSON.parse(mMarked[1].trim());
+    } else {
+      const jsonPart = jsTxt.replace(/^\s*window\.GEO_DEFAULT_BANK\s*=\s*/, '').replace(/;\s*$/, '');
+      remoteBankObj = JSON.parse(jsonPart);
+    }
+    if (!remoteBankObj || !Array.isArray(remoteBankObj.items) || !remoteBankObj.items.length) return;
 
     bank = mergeOfficialAndCustomBank(remoteBankObj.items, bank);
     const finalVer = String(remoteBankObj.build_version || remoteVer || curVer);
     window.GEO_RUNTIME_VER = finalVer;
     window.GEO_CLOUD_BOARD_BASES = bases;
-    localStorage.setItem('geo_bank_build_ver', finalVer);
-    localStorage.setItem('geo_bank_v6', JSON.stringify({items: bank, source: 'cloud'}));
+    localStorage.setItem(bankVerKey(activeBankId), finalVer);
+    localStorage.setItem(bankCacheKey(activeBankId), JSON.stringify({items: bank, source: 'cloud'}));
+    if (activeBankId === 'g3_geo_nat') localStorage.setItem('geo_bank_build_ver', finalVer);
     state.epIdx = Math.min(state.epIdx, bank.length - 1);
     updateVerBadge();
     if (state.stage === 'prep' || manual) renderAll();

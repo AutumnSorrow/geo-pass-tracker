@@ -223,6 +223,9 @@ function Invoke-GeoBoardSync {
             $curCfg = Read-SyncJson $CfgPath
             if ($curCfg) {
                 $curCfg.schedules = $tpl.schedules
+                if ($tpl.PSObject.Properties['classes'] -and $tpl.classes) {
+                    $curCfg | Add-Member -NotePropertyName "classes" -NotePropertyValue $tpl.classes -Force
+                }
                 [System.IO.File]::WriteAllText($CfgPath, ($curCfg | ConvertTo-Json -Depth 8), $Utf8NoBom)
             }
         }
