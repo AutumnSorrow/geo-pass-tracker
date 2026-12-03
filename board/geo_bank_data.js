@@ -1,7 +1,7 @@
 window.GEO_DEFAULT_BANK = /*BANK_JSON_START*/{
   "project_name": "高三地理课前通关系统 v3.0（无纬度真轮廓·三屏全图成网版）",
   "version": "6.0",
-  "updated_at": "2026-12-02",
+  "updated_at": "2026-12-03",
   "mode": "课前图文准备 + 单屏聚焦闭卷（先旧点多变体局部靶点快答90s → 后新点全默210s） + 防抄停笔锁屏 + 高清标答",
   "items": [
     {
@@ -4226,7 +4226,7 @@ window.GEO_DEFAULT_BANK = /*BANK_JSON_START*/{
       ]
     }
   ],
-  "build_version": "20261202.142255"
+  "build_version": "20261203.122309"
 }/*BANK_JSON_END*/;
 window.GEO_BANKS = window.GEO_BANKS || {};
 window.GEO_BANKS["g3_geo_nat"] = window.GEO_DEFAULT_BANK;

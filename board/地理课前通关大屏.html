@@ -119,7 +119,7 @@
     flex: 1; min-height: 0; display: flex; flex-direction: column;
     gap: clamp(6px, 0.95vh, 12px); overflow-y: auto; overflow-x: hidden; justify-content: flex-start; padding-right: 2px;
   }
-  .pt-wrap.no-map { max-width: 1420px; width: 100%; margin: 0 auto; }
+  .pt-wrap.no-map { max-width: 1760px; width: 100%; margin: 0 auto; }
   .pt-lead-bar {
     display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px;
     padding: 0 2px 4px 2px; border-bottom: 1px solid rgba(56,189,248,0.24); flex-shrink: 0;
@@ -131,8 +131,15 @@
     border-radius: 6px; padding: 1px 9px; line-height: 1.25;
   }
   .pt-list { display: flex; flex-direction: column; gap: clamp(7px, 1.1vh, 14px); }
-  .pt-list.layout-compact2 {
-    display: grid; grid-template-columns: 1fr 1fr; gap: clamp(8px, 1.15vh, 14px); align-content: start;
+  .pt-list.layout-compact2,
+  .q-list.layout-compact2,
+  .ans-list.layout-compact2 {
+    display: grid; grid-template-columns: 1fr 1fr; gap: clamp(10px, 1.35vh, 18px); align-content: start; align-items: stretch;
+  }
+  .pt-wrap.no-map .pt-list.layout-compact2 > .pt-card:last-child:nth-child(odd),
+  .quiz-box.no-map .q-list.layout-compact2 > .q-task:last-child:nth-child(odd),
+  .ans-wrap.no-map .ans-list.layout-compact2 > .ans-card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .pt-card {
     background: rgba(8, 16, 32, 0.88); border: 1px solid #253B66; border-left: 5px solid var(--gold);
@@ -161,7 +168,7 @@
   }
   .hl {
     background: rgba(250,204,21,0.18); color: #FEF08A; border: 1px solid rgba(250,204,21,0.46);
-    border-radius: 5px; padding: 0 0.18em; margin: 0 1px;
+    border-radius: 5px; padding: 0 0.18em; margin: 0 3px;
     -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
   .hl.nw, .hl-ans.nw { display: inline-block; white-space: nowrap; max-width: 100%; }
@@ -173,7 +180,7 @@
     flex: 1; min-height: 0; justify-content: flex-start; overflow-y: auto; overflow-x: hidden;
     padding-top: 2px; padding-right: 2px;
   }
-  .quiz-box.no-map { max-width: 1400px; width: 100%; margin: 0 auto; gap: clamp(12px, 1.8vh, 22px); padding-top: 4px; }
+  .quiz-box.no-map { max-width: 1760px; width: 100%; margin: 0 auto; gap: clamp(12px, 1.8vh, 22px); padding-top: 4px; }
   .q-ctx {
     display: flex; align-items: center; gap: 8px; flex-shrink: 0;
     font-size: calc(clamp(18px, calc(var(--fit-fs) * 0.72), 34px) * var(--fscale));
@@ -242,7 +249,9 @@
     flex: 1; min-height: 0; display: flex; flex-direction: column;
     gap: clamp(8px, 1.25vh, 15px); overflow-y: auto; overflow-x: hidden; justify-content: flex-start; padding-right: 2px;
   }
-  .ans-wrap.no-map { max-width: 1400px; width: 100%; margin: 0 auto; gap: clamp(12px, 1.8vh, 22px); }
+  .ans-wrap.no-map { max-width: 1760px; width: 100%; margin: 0 auto; gap: clamp(12px, 1.8vh, 22px); }
+  .ans-list { display: flex; flex-direction: column; gap: clamp(8px, 1.25vh, 15px); }
+  .ans-wrap.no-map .ans-list { gap: clamp(12px, 1.8vh, 22px); }
   .ans-card {
     background: rgba(6, 78, 59, 0.26); border: 1.5px solid rgba(52, 211, 153, 0.55); border-left: 5px solid var(--emerald);
     border-radius: 11px; padding: 0.42em 0.56em;
@@ -854,18 +863,23 @@ async function pollLocalDaemonStatus(isInit) {
   const res = await callLocalDaemon('/status');
   if (res && res.ok) {
     if (Array.isArray(res.classes) && res.classes.length) {
-      activeClassMeta = res.classes.map(c => ({
-        code: String(c.code),
-        name: String(c.name || ('高三 ' + c.code + '班')),
-        short: String(c.short || (c.code + '班')),
-        bank_id: String(c.bank_id || 'g3_geo_nat')
-      }));
+      const flatCls = res.classes.flat ? res.classes.flat(3) : [].concat(...res.classes);
+      const validCls = flatCls.filter(c => c && typeof c === 'object' && !Array.isArray(c) && c.code != null && String(c.code).trim() !== '');
+      if (validCls.length) {
+        activeClassMeta = validCls.map(c => ({
+          code: String(c.code).trim(),
+          name: String(c.name || ('高三 ' + String(c.code).trim() + '班')),
+          short: String(c.short || (String(c.code).trim() + '班')),
+          bank_id: String(c.bank_id || 'g3_geo_nat')
+        }));
+      }
     }
     if (res.cls && (!params.has('class'))) {
       state.cls = normalizeClassShort(res.cls);
       localStorage.setItem('geo_cls_v5', state.cls);
     }
     ensureActiveBankForClass(state.cls);
+    updateVerBadge();
     if (Array.isArray(res.todaySlots)) daemonScheduleMeta.todaySlots = res.todaySlots;
     if (typeof res.nextSlotTime === 'string') daemonScheduleMeta.nextSlotTime = res.nextSlotTime;
     if (res.anchorMonday) daemonScheduleMeta.anchorMonday = String(res.anchorMonday);
@@ -1078,7 +1092,7 @@ function normalizePrepUI(raw, ui) {
 function renderPrepBlocks(raw, hasMap, ui) {
   const data = normalizePrepUI(raw, ui);
   const blocks = data.blocks || [];
-  const preferCompact2 = (data.layout === 'compact2' && hasMap && blocks.length >= 4);
+  const preferCompact2 = (!hasMap && blocks.length >= 2) || (data.layout === 'compact2' && hasMap && blocks.length >= 4);
   const clsExtra = hasMap ? '' : 'no-map';
   const leadHtml = (data.lead || data.lead_note)
     ? `<div class="pt-lead-bar">${data.lead ? `<span class="pt-lead">📌 ${escapeHtml(data.lead)}</span>` : ''}${data.lead_note ? `<span class="pt-lead-note">${escapeHtml(data.lead_note)}</span>` : ''}</div>`
@@ -1118,6 +1132,7 @@ function renderQuizLines(raw, hasMap, theme, ui) {
   const tasks = data.tasks || [];
   const clsExtra = hasMap ? '' : 'no-map';
   const themeCls = theme === 'old' ? 'theme-old' : 'theme-new';
+  const preferGrid2 = (!hasMap && tasks.length >= 4);
   const ctxHtml = data.context ? `<div class="q-ctx ${themeCls}"><span>👀</span><span>${fmtCode(data.context)}</span></div>` : '';
   const listHtml = tasks.map((t, idx) => `
     <div class="q-task ${themeCls}">
@@ -1127,7 +1142,7 @@ function renderQuizLines(raw, hasMap, theme, ui) {
         <div class="q-body">${fmtCode(t.body)}</div>
       </div>
     </div>`).join('');
-  return `<div class="quiz-box ${clsExtra}" data-autofit="quiz">${ctxHtml}<div class="q-list">${listHtml}</div></div>`;
+  return `<div class="quiz-box ${clsExtra}" data-autofit="quiz">${ctxHtml}<div class="q-list ${preferGrid2 ? 'layout-compact2' : ''}" ${preferGrid2 ? 'data-prefer-compact2="1"' : ''}>${listHtml}</div></div>`;
 }
 
 function normalizeAnsUI(raw, ui) {
@@ -1151,12 +1166,13 @@ function renderAnsBlocks(raw, hasMap, theme, ui, isDual) {
   const cards = normalizeAnsUI(raw, ui);
   const clsExtra = isDual ? 'dual-compact' : (hasMap ? '' : 'no-map');
   const themeCls = theme === 'old' ? 'theme-old' : 'theme-new';
+  const preferGrid2 = (!hasMap && !isDual && cards.length >= 2);
   const html = cards.map(c => `
     <div class="ans-card ${themeCls}">
       ${c.title ? `<div class="ans-hd">${escapeHtml(c.title)}</div>` : ''}
       <div class="ans-lines">${(c.lines || []).filter(Boolean).map(ln => `<div class="ans-line">${fmtAnsHL(ln)}</div>`).join('')}</div>
     </div>`).join('');
-  return `<div class="ans-wrap ${clsExtra}" data-autofit="${isDual ? 'ans-dual' : 'ans'}">${html}</div>`;
+  return `<div class="ans-wrap ${clsExtra}" data-autofit="${isDual ? 'ans-dual' : 'ans'}"><div class="ans-list ${preferGrid2 ? 'layout-compact2' : ''}" ${preferGrid2 ? 'data-prefer-compact2="1"' : ''}>${html}</div></div>`;
 }
 
 /* ==================== 自适应大屏字号引擎：按本页字数与容器剩余空间二分撑满 ==================== */
@@ -1206,13 +1222,14 @@ function autoFitStageText() {
       maxFs = Math.min(34, Math.round(vh * 0.036));
     }
 
-    const compactList = el.querySelector('.pt-list[data-prefer-compact2="1"]');
+    const compactList = el.querySelector('[data-prefer-compact2="1"]');
     if (compactList) {
       compactList.classList.add('layout-compact2');
       const fs2 = measureBestFitSize(el, minFs, maxFs);
       compactList.classList.remove('layout-compact2');
       const fs1 = measureBestFitSize(el, minFs, maxFs);
-      if (fs2 >= fs1) {
+      const use2Col = isNoMap ? (fs2 >= fs1 * 0.92) : (fs2 >= fs1);
+      if (use2Col) {
         compactList.classList.add('layout-compact2');
         el.style.setProperty('--fit-fs', fs2.toFixed(1) + 'px');
       } else {

@@ -410,11 +410,11 @@ function Get-ConfiguredClasses($curCfg) {
             [PSCustomObject]@{ code = "11"; name = "高三 11班"; short = "11班"; bank_id = "g3_geo_nat"; tracker_enabled = $true; board_ctl_enabled = $true }
         )
     }
-    return ,$res
+    return $res
 }
 
 function Get-ValidClassCodes($curCfg) {
-    $list = Get-ConfiguredClasses $curCfg
+    $list = @(Get-ConfiguredClasses $curCfg)
     return @($list | ForEach-Object { [string]$_.code })
 }
 
@@ -664,14 +664,16 @@ function Repair-Shortcuts([string]$ClsCode, [bool]$UpdateStartup = $true) {
             $_.Name -ne "地理课前通关(${ClsCode}班).lnk"
         } | Remove-Item -Force -ErrorAction SilentlyContinue
 
+        $hasWscript = (Test-Path (Join-Path $env:SystemRoot "System32\wscript.exe"))
         $ScLaunch = $Wsh.CreateShortcut((Join-Path $DesktopDir "地理课前通关(${ClsCode}班).lnk"))
-        if (Test-Path $VbsPath) {
+        if ($hasWscript -and (Test-Path $VbsPath)) {
             $ScLaunch.TargetPath = "wscript.exe"
             $ScLaunch.Arguments = "//B //NoLogo `"$VbsPath`" LaunchNow"
             $ScLaunch.IconLocation = "msedge.exe,0"
         } else {
             $ScLaunch.TargetPath = "powershell.exe"
             $ScLaunch.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Mode LaunchNow"
+            $ScLaunch.IconLocation = "msedge.exe,0"
         }
         $ScLaunch.WorkingDirectory = $ScriptDir
         $ScLaunch.Save()
@@ -680,7 +682,7 @@ function Repair-Shortcuts([string]$ClsCode, [bool]$UpdateStartup = $true) {
             $StartupDir = [Environment]::GetFolderPath("Startup")
             Get-ChildItem -Path $StartupDir -Filter "GeoPreClassGuard*.lnk" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
             $ScDaemon = $Wsh.CreateShortcut((Join-Path $StartupDir "GeoPreClassGuard_${ClsCode}.lnk"))
-            if (Test-Path $VbsPath) {
+            if ($hasWscript -and (Test-Path $VbsPath)) {
                 $ScDaemon.TargetPath = "wscript.exe"
                 $ScDaemon.Arguments = "//B //NoLogo `"$VbsPath`" Daemon"
             } else {
@@ -1116,7 +1118,7 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         Add-Type -AssemblyName System.Drawing
         [System.Windows.Forms.Application]::EnableVisualStyles()
 
-        $clsList = Get-ConfiguredClasses $curCfg
+        $clsList = @(Get-ConfiguredClasses $curCfg)
         $validCodes = @($clsList | ForEach-Object { [string]$_.code })
         $clsRows = [math]::Max(1, [int][math]::Ceiling($clsList.Count / 2.0))
         $extraH  = ($clsRows - 1) * 58
@@ -1126,10 +1128,17 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         $form.Size = New-Object System.Drawing.Size(620, (560 + $extraH))
         $form.StartPosition = "CenterScreen"
         $form.TopMost = $true
+        $form.AutoScroll = $true
         $form.FormBorderStyle = "FixedDialog"
         $form.MaximizeBox = $false
         $form.BackColor = [System.Drawing.Color]::FromArgb(11, 19, 36)
         $form.ForeColor = [System.Drawing.Color]::White
+        $form.Add_Shown({
+            $form.TopMost = $true
+            $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
+            $form.BringToFront()
+            $form.Activate()
+        })
 
         $fTitle = New-Object System.Drawing.Font("Microsoft YaHei", 15, [System.Drawing.FontStyle]::Bold)
         $fLab   = New-Object System.Drawing.Font("Microsoft YaHei", 11, [System.Drawing.FontStyle]::Bold)
@@ -1284,6 +1293,7 @@ function Show-TouchInstallWizard($curCfg, [string]$DefaultCls, [string]$Prefille
         $form.Dispose()
         return $stateObj
     } catch {
+        Write-Host ("⚠️ 触控图形向导未能打开（已自动切换命令行向导）: " + $_.Exception.Message) -ForegroundColor Yellow
         return $null
     }
 }
